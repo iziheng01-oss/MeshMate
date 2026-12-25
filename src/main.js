@@ -18,7 +18,7 @@ import {
 
 const MODEL_EXTS = ['stl', 'obj', 'glb', 'gltf', 'fbx', 'ply', 'usd', 'usdc', 'usda', 'usdz', 'abc', 'blend', '3mf'];
 const VIEWER_EXTS = [...MODEL_EXTS, 'stp', 'step', 'igs', 'iges', 'brep'];
-const APP_VERSION = '5.3.1';
+const APP_VERSION = '5.3.2';
 const $ = (id) => document.getElementById(id);
 const rows = new Map();
 
@@ -1256,10 +1256,33 @@ function updateRenderFooter() {
     : t('dyn.rFooter', { n: tot, detail: isViewer ? t('dyn.rFooterViewer') : t('dyn.rFooterCams', { cams, target: $('r-lan-mode-pill').textContent }) });
 }
 
+function syncRenderCardProgress(it) {
+  if (!it) return false;
+  const card = $('r-list')?.querySelector(`.r-card[data-rid="${it.id}"]`);
+  if (!card) return false;
+  card.className = `r-card ${it.status}`;
+  let pw = card.querySelector('.r-prog-wrap');
+  if (!pw) {
+    pw = document.createElement('div');
+    pw.className = 'r-prog-wrap';
+    pw.innerHTML = '<div class="r-prog-bar"><div class="r-prog-fill"></div></div><div class="r-prog-txt"><span class="r-pt"></span><span class="r-pp"></span></div>';
+    const outs = card.querySelector('.r-outputs');
+    if (outs) card.insertBefore(pw, outs); else card.appendChild(pw);
+  }
+  const pct = Math.min(100, Math.max(0, it.progress));
+  const fill = pw.querySelector('.r-prog-fill');
+  if (fill) fill.style.width = `${pct}%`;
+  const pt = pw.querySelector('.r-pt') || pw.querySelector('.r-prog-txt span:first-child');
+  const pp = pw.querySelector('.r-pp') || pw.querySelector('.r-prog-txt span:last-child');
+  if (pt) pt.textContent = it.progressText || '';
+  if (pp) pp.textContent = `${Math.round(pct)}%`;
+  return true;
+}
+
 function renderBlendList() {
   const host = $('r-list'); host.innerHTML = '';
   for (const it of st.renderItems) {
-    const card = document.createElement('div'); card.className = `r-card ${it.status}`;
+    const card = document.createElement('div'); card.className = `r-card ${it.status}`; card.dataset.rid = it.id;
     const eng = it.engine === 'CYCLES' ? 'Cycles' : (it.engine?.includes('EEVEE') ? 'EEVEE' : (it.engine || 'Blender'));
     const fCnt = Math.max(1, (it.frameEnd ?? (it.frameStart + 9)) - it.frameStart + 1);
     card.innerHTML = `<div class="r-card-top"><div class="r-card-title"><span class="thumb-anchor"></span><span class="r-card-name" data-tip="${it.path}">${it.name}</span>${it.isTemplateModel ? `<span class="merge-badge">${t('dyn.rTemplateBadge')}</span>` : ''}</div>
@@ -1424,7 +1447,7 @@ async function runGrayViewerRender(jobs) {
             job.progress = Math.min(95, 18 + ((pi + i / tot) / passes.length) * 78);
             job.progressText = `WebGL2 ${label} [${i}/${tot}] ${n}...`;
             $('r-log-status').textContent = `[${job.name}] ${job.progressText}`;
-            renderBlendList();
+            if (!syncRenderCardProgress(job)) renderBlendList();
           },
         });
         totalSheets++;
@@ -1503,6 +1526,7 @@ function onBlendRenderEvent({ kind, item_id: id, payload: p }) {
     return;
   }
   const it = id ? st.renderItems.find((x) => x.id === id) : null;
+  let needsFullRebuild = false;
   if (kind === 'item-start' && it) { it.status = 'running'; it.progress = 4; it.progressText = p.remote ? `已连接 ${p.remote}...` : `正在加载 ${it.name}...`; }
   else if (kind === 'cam-start' && it) { it.curCamLabel = `${p.camera} (${p.cam_index + 1}/${p.total_cams})`; it.progressText = `相机 ${it.curCamLabel} 开始渲染...`; rLog(`[${it.name}] 相机 ${p.camera} 开渲`); }
   else if (kind === 'frame-start' && it) { it.curFrameLabel = `F${p.frame}`; it.progressText = `相机 ${it.curCamLabel || p.camera} · 帧 F${p.frame} 渲染中...`; }
@@ -1516,17 +1540,17 @@ function onBlendRenderEvent({ kind, item_id: id, payload: p }) {
     rLog(`[${it.name}] ${it.progressText}`);
   } else if (kind === 'cam-stitching' && it) { it.progressText = `相机 ${p.camera} 10 帧已齐，Rust 并行拼合 9177×5162...`; }
   else if (kind === 'cam-stitched' && it) {
-    it.outputs.push(p);
+    it.outputs.push(p); needsFullRebuild = true;
     rLog(p.tiles_only ? `✓ [${it.name}] ${p.camera} 已导出 ${p.frame_count || ''} 张单图（非10帧暂不拼图）` : `✓ [${it.name}] ${p.camera} 十视图 (${fmtB(p.bytes)} · 拼图 ${p.stitch_ms} ms)`, 'ok');
   }
   else if (kind === 'cam-error' && it) rLog(`✗ [${it.name}] ${p.camera}: ${p.message}`, 'err');
-  else if (kind === 'item-done' && it) { it.status = 'done'; it.progress = 100; it.progressText = `完成 ${it.outputs.length} 组十视图`; }
-  else if (kind === 'item-error' && it) { it.status = 'error'; it.progressText = `✗ ${p.message}`; rLog(`✗ [${it.name}] ${p.message}`, 'err'); }
+  else if (kind === 'item-done' && it) { it.status = 'done'; it.progress = 100; it.progressText = `完成 ${it.outputs.length} 组十视图`; needsFullRebuild = true; }
+  else if (kind === 'item-error' && it) { it.status = 'error'; it.progressText = `✗ ${p.message}`; rLog(`✗ [${it.name}] ${p.message}`, 'err'); needsFullRebuild = true; }
   else if (kind === 'batch-complete') {
-    st.renderRunning = false;
+    st.renderRunning = false; needsFullRebuild = true;
     rLog(p.cancelled ? '渲染已停止' : `✓ 完成：导出 ${p.total_sheets} 张 9177×5162 十视图${p.total_errors ? `（失败 ${p.total_errors}）` : ''}`, p.cancelled || p.total_errors ? 'err' : 'ok');
   }
-  renderBlendList();
+  if (needsFullRebuild || !syncRenderCardProgress(it)) renderBlendList();
 }
 
 // ===== PAGE 4: Material Migration & FBX Bundle Exporter =====
@@ -1868,16 +1892,24 @@ function bindAllEvents() {
   $('v-act-add-models').onclick = $('vl-btn-add').onclick = async () => { hideViewerPops(); const s = await open({ multiple: true, title: '追加模型', filters: [{ name: '3D / CAD', extensions: VIEWER_EXTS }] }); if (s) for (const p of (Array.isArray(s) ? s : [s])) await openIn3DViewer(p, null, false); };
   $('v-act-save-scene').onclick = $('v-save-visible').onclick = () => { hideViewerPops(); doSaveSceneModels(false); };
   $('v-save-selected').onclick = () => { hideViewerPops(); doSaveSceneModels(true); };
-  $('v-act-send-queue').onclick = async () => {
-    hideViewerPops(); const l = viewer?.getSelectedLayer(); if (!l) return;
+  const getSelectedLayerExternalPath = async () => {
+    const l = viewer?.getSelectedLayer();
+    if (!l) return null;
     const ext = (l.path || '').split('.').pop()?.toLowerCase() || '';
-    const qp = (!l.path || ['stp', 'step', 'igs', 'iges', 'brep', '3mf'].includes(ext)) ? await invoke('export_viewer_mesh_to_temp_stl', { assetId: l.assetId }) : l.path;
+    return (!l.path || ['stp', 'step', 'igs', 'iges', 'brep', '3mf'].includes(ext))
+      ? invoke('export_viewer_mesh_to_temp_stl', { assetId: l.assetId })
+      : l.path;
+  };
+  $('v-act-send-queue').onclick = async () => {
+    hideViewerPops();
+    const qp = await getSelectedLayerExternalPath();
+    if (!qp) return;
     switchPage('decimate'); await addPaths([qp]);
   };
   $('v-act-send-render').onclick = async () => {
-    hideViewerPops(); const l = viewer?.getSelectedLayer(); if (!l) { showToast(t('dyn.needModelForRender'), 'warn'); return ($('v-info-pill').textContent = t('dyn.needModelForRender')); }
-    const ext = (l.path || '').split('.').pop()?.toLowerCase() || '';
-    const rp = (!l.path || ['stp', 'step', 'igs', 'iges', 'brep'].includes(ext)) ? await invoke('export_viewer_mesh_to_temp_stl', { assetId: l.assetId }) : l.path;
+    hideViewerPops();
+    const rp = await getSelectedLayerExternalPath();
+    if (!rp) { showToast(t('dyn.needModelForRender'), 'warn'); return ($('v-info-pill').textContent = t('dyn.needModelForRender')); }
     switchPage('render'); await addBlendRenderPaths([rp]);
   };
   $('v-btn-layers').onclick = () => { const h = $('v-layer-panel').classList.toggle('hidden'); $('v-btn-layers').classList.toggle('active', !h); };
@@ -2150,25 +2182,30 @@ function bindAllEvents() {
         return;
       }
       if (!combo) return;
-      if (match('isolate_selected') || combo === 'F5') { e.preventDefault(); actionToggleIsolate(); }
-      else if (match('copy_screenshot')) { e.preventDefault(); doCopyClipboardShot(); }
-      else if (match('toggle_turntable')) { e.preventDefault(); actionToggleTurntable(); }
-      else if (match('select_all')) { e.preventDefault(); actionSelectAll(); }
-      else if (match('deselect_all')) { e.preventDefault(); actionDeselectAll(); }
-      else if (match('focus_selected') || e.code === 'NumpadDecimal') { e.preventDefault(); actionFocusSelected(); }
-      else if (match('hide_selected')) { e.preventDefault(); actionHideSelected(); }
-      else if (match('unhide_all')) { e.preventDefault(); actionUnhideAll(); }
-      else if (match('toggle_ortho')) { e.preventDefault(); $('v-btn-ortho').click(); }
-      else if (match('measure_undo') || combo === 'Ctrl+KeyZ') { if (viewer.undo()) e.preventDefault(); }
+      const hkActions = [
+        ['isolate_selected', actionToggleIsolate, combo === 'F5'],
+        ['copy_screenshot', doCopyClipboardShot],
+        ['toggle_turntable', actionToggleTurntable],
+        ['select_all', actionSelectAll],
+        ['deselect_all', actionDeselectAll],
+        ['focus_selected', actionFocusSelected, e.code === 'NumpadDecimal'],
+        ['hide_selected', actionHideSelected],
+        ['unhide_all', actionUnhideAll],
+        ['toggle_ortho', () => $('v-btn-ortho').click()],
+        ['grab', () => viewer.beginModalTransform('grab')],
+        ['rotate', () => viewer.beginModalTransform('rotate')],
+        ['scale', () => viewer.beginModalTransform('scale')],
+        ['duplicate', () => viewer.duplicateLayer(undefined, true)],
+        ['reset_pos', () => viewer.resetTransform('pos')],
+        ['reset_rot', () => viewer.resetTransform('rot')],
+        ['reset_scale', () => viewer.resetTransform('scale')],
+        ['toggle_n_panel', () => $('vl-n-toggle').click()],
+      ];
+      for (const [act, fn, extra] of hkActions) {
+        if (match(act) || extra) { e.preventDefault(); return fn(); }
+      }
+      if (match('measure_undo') || combo === 'Ctrl+KeyZ') { if (viewer.undo()) e.preventDefault(); }
       else if (combo === 'Ctrl+KeyY' || combo === 'Ctrl+Shift+KeyZ') { if (viewer.redo()) e.preventDefault(); }
-      else if (match('grab')) { e.preventDefault(); viewer.beginModalTransform('grab'); }
-      else if (match('rotate')) { e.preventDefault(); viewer.beginModalTransform('rotate'); }
-      else if (match('scale')) { e.preventDefault(); viewer.beginModalTransform('scale'); }
-      else if (match('duplicate')) { e.preventDefault(); viewer.duplicateLayer(undefined, true); }
-      else if (match('reset_pos')) { e.preventDefault(); viewer.resetTransform('pos'); }
-      else if (match('reset_rot')) { e.preventDefault(); viewer.resetTransform('rot'); }
-      else if (match('reset_scale')) { e.preventDefault(); viewer.resetTransform('scale'); }
-      else if (match('toggle_n_panel')) { e.preventDefault(); $('vl-n-toggle').click(); }
       else if (match('blink_compare') && viewer.comparePair) {
         e.preventDefault();
         applyCompareSplit(false, st.compareSplitX);

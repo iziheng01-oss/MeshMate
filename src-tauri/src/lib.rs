@@ -9,6 +9,7 @@ pub mod viewer_engine;
 mod tests;
 
 use lan_render::{LanNodeStatus, LanPeer, LanState};
+pub use png_fast::encode_rgba_png_bytes;
 use png_fast::{stitch_ten_view_from_files, write_rgba_png, TenViewSession};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -1088,23 +1089,35 @@ fn read_file_binary(path: String) -> Result<Response, String> {
     Ok(Response::new(bytes))
 }
 
+/// Parse a length-prefixed JSON + 4-byte-aligned binary IPC payload with strict bounds checking (never panics).
+pub fn parse_binary_ipc_packet(raw: &[u8]) -> Result<(serde_json::Value, &[u8]), String> {
+    if raw.len() < 4 { return Err("二进制缓冲长度无效".into()); }
+    let meta_len = u32::from_le_bytes(raw[0..4].try_into().unwrap()) as usize;
+    let meta_end = 4usize.checked_add(meta_len).ok_or("二进制头长度溢出")?;
+    let data_off = meta_end.checked_add(3).map(|v| v & !3).ok_or("二进制对齐偏移溢出")?;
+    if meta_end > raw.len() || data_off > raw.len() {
+        return Err("二进制缓冲头截断".into());
+    }
+    let meta: serde_json::Value = serde_json::from_slice(&raw[4..meta_end]).map_err(|e| e.to_string())?;
+    Ok((meta, &raw[data_off..]))
+}
+
+fn parse_request_binary<'a>(request: &'a Request<'_>, err_msg: &str) -> Result<(serde_json::Value, &'a [u8]), String> {
+    let raw = match request.body() {
+        InvokeBody::Raw(b) => b,
+        InvokeBody::Json(_) => return Err(err_msg.into()),
+    };
+    parse_binary_ipc_packet(raw)
+}
+
 #[tauri::command]
 fn register_viewer_raw_mesh(state: State<AppState>, request: Request<'_>) -> Result<Response, String> {
     let t0 = std::time::Instant::now();
-    let raw = match request.body() {
-        InvokeBody::Raw(b) => b,
-        InvokeBody::Json(_) => return Err("需要二进制顶点缓冲".into()),
-    };
-    if raw.len() < 8 { return Err("无效顶点缓冲长度".into()); }
-    let meta_len = u32::from_le_bytes(raw[0..4].try_into().unwrap()) as usize;
-    let data_off = (4 + meta_len + 3) & !3;
-    if data_off > raw.len() { return Err("顶点缓冲头截断".into()); }
-    let meta: serde_json::Value = serde_json::from_slice(&raw[4..4 + meta_len]).map_err(|e| e.to_string())?;
+    let (meta, body) = parse_request_binary(&request, "需要二进制顶点缓冲")?;
     let asset_id = meta.get("assetId").or_else(|| meta.get("slot")).and_then(|v| v.as_str()).unwrap_or("primary").to_string();
     let name = meta.get("name").and_then(|v| v.as_str()).unwrap_or("cad_model").to_string();
     let format = meta.get("format").and_then(|v| v.as_str()).unwrap_or("STEP").to_string();
     let file_bytes = meta.get("fileBytes").and_then(|v| v.as_u64()).unwrap_or(0);
-    let body = &raw[data_off..];
     if body.len() < 36 { return Err("模型不包含有效三角面".into()); }
     let mut pos = Vec::with_capacity(body.len() / 12);
     for ch in body.chunks_exact(12) {
@@ -1172,18 +1185,11 @@ fn save_scene_models(
 #[tauri::command]
 fn save_single_png(request: Request<'_>) -> Result<serde_json::Value, String> {
     let t0 = std::time::Instant::now();
-    let raw = match request.body() {
-        InvokeBody::Raw(b) => b,
-        InvokeBody::Json(_) => return Err("需要二进制 RGBA 像素缓冲".into()),
-    };
-    if raw.len() < 8 { return Err("像素缓冲无效".into()); }
-    let meta_len = u32::from_le_bytes(raw[0..4].try_into().unwrap()) as usize;
-    let data_off = (4 + meta_len + 3) & !3;
-    let meta: serde_json::Value = serde_json::from_slice(&raw[4..4 + meta_len]).map_err(|e| e.to_string())?;
+    let (meta, pixels) = parse_request_binary(&request, "需要二进制 RGBA 像素缓冲")?;
     let path = meta.get("path").and_then(|v| v.as_str()).ok_or("缺少保存路径")?;
     let w = meta.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
     let h = meta.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-    let bytes = write_rgba_png(Path::new(path), w, h, &raw[data_off..], true)?;
+    let bytes = write_rgba_png(Path::new(path), w, h, pixels, true)?;
     Ok(serde_json::json!({ "path": path, "bytes": bytes, "elapsedMs": (t0.elapsed().as_secs_f64() * 10000.0).round() / 10.0 }))
 }
 
@@ -1233,56 +1239,6 @@ pub fn build_dibv5_clipboard_buffer(width: u32, height: u32, bottom_up_rgba: &[u
         dst[3] = src[3];
     }
     Ok(buf)
-}
-
-/// Pure-Rust in-memory lossless 32-bit RGBA PNG encoder (Sub filter + fast Zlib).
-pub fn encode_rgba_png_bytes(width: u32, height: u32, rgba: &[u8], flip_y: bool) -> Result<Vec<u8>, String> {
-    use flate2::write::ZlibEncoder;
-    use flate2::Compression;
-    use std::io::Write;
-
-    let (w, h) = (width as usize, height as usize);
-    let row_bytes = w.checked_mul(4).ok_or("图像宽度溢出")?;
-    let total_bytes = row_bytes.checked_mul(h).ok_or("图像尺寸溢出")?;
-    if w == 0 || h == 0 || rgba.len() < total_bytes {
-        return Err("RGBA 像素缓冲尺寸无效".into());
-    }
-
-    let mut enc = ZlibEncoder::new(Vec::with_capacity((total_bytes / 6).max(4096)), Compression::fast());
-    let mut row_buf = vec![0u8; row_bytes + 1];
-    row_buf[0] = 1; // PNG Sub filter
-    for y in 0..h {
-        let src_y = if flip_y { h - 1 - y } else { y };
-        let row = &rgba[src_y * row_bytes..(src_y + 1) * row_bytes];
-        row_buf[1..5].copy_from_slice(&row[0..4]);
-        for i in 4..row_bytes {
-            row_buf[i + 1] = row[i].wrapping_sub(row[i - 4]);
-        }
-        enc.write_all(&row_buf).map_err(|e| format!("PNG 压缩失败: {e}"))?;
-    }
-    let zlib_data = enc.finish().map_err(|e| format!("PNG 压缩结束失败: {e}"))?;
-
-    fn push_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
-        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
-        out.extend_from_slice(kind);
-        out.extend_from_slice(data);
-        let mut h = crc32fast::Hasher::new();
-        h.update(kind);
-        h.update(data);
-        out.extend_from_slice(&h.finalize().to_be_bytes());
-    }
-
-    let mut png = Vec::with_capacity(64 + zlib_data.len());
-    png.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
-    let mut ihdr = [0u8; 13];
-    ihdr[0..4].copy_from_slice(&width.to_be_bytes());
-    ihdr[4..8].copy_from_slice(&height.to_be_bytes());
-    ihdr[8] = 8; // 8-bit
-    ihdr[9] = 6; // RGBA
-    push_chunk(&mut png, b"IHDR", &ihdr);
-    push_chunk(&mut png, b"IDAT", &zlib_data);
-    push_chunk(&mut png, b"IEND", &[]);
-    Ok(png)
 }
 
 #[cfg(target_os = "windows")]
@@ -1364,18 +1320,9 @@ fn write_windows_clipboard_image(dibv5: &[u8], png_bytes: &[u8]) -> Result<(), S
 #[tauri::command]
 fn copy_rgba_to_clipboard(request: Request<'_>) -> Result<serde_json::Value, String> {
     let t0 = std::time::Instant::now();
-    let raw = match request.body() {
-        InvokeBody::Raw(b) => b,
-        InvokeBody::Json(_) => return Err("需要二进制 RGBA 像素缓冲".into()),
-    };
-    if raw.len() < 8 { return Err("像素缓冲无效".into()); }
-    let meta_len = u32::from_le_bytes(raw[0..4].try_into().unwrap()) as usize;
-    let data_off = (4 + meta_len + 3) & !3;
-    if data_off > raw.len() { return Err("像素缓冲头截断".into()); }
-    let meta: serde_json::Value = serde_json::from_slice(&raw[4..4 + meta_len]).map_err(|e| e.to_string())?;
+    let (meta, pixels) = parse_request_binary(&request, "需要二进制 RGBA 像素缓冲")?;
     let w = meta.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
     let h = meta.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-    let pixels = &raw[data_off..];
     let raw_len = (w as usize).checked_mul(h as usize).and_then(|n| n.checked_mul(4)).ok_or("图像尺寸溢出")?;
     if w == 0 || h == 0 || pixels.len() < raw_len {
         return Err("RGBA 像素缓冲尺寸不匹配".into());
@@ -1464,14 +1411,7 @@ fn resolve_blend_output_paths(
 
 #[tauri::command]
 fn push_ten_view_tile(state: State<AppState>, request: Request<'_>) -> Result<(), String> {
-    let raw = match request.body() {
-        InvokeBody::Raw(b) => b,
-        InvokeBody::Json(_) => return Err("需要二进制 RGBA 子图缓冲".into()),
-    };
-    if raw.len() < 8 { return Err("子图缓冲无效".into()); }
-    let meta_len = u32::from_le_bytes(raw[0..4].try_into().unwrap()) as usize;
-    let data_off = (4 + meta_len + 3) & !3;
-    let meta: serde_json::Value = serde_json::from_slice(&raw[4..4 + meta_len]).map_err(|e| e.to_string())?;
+    let (meta, body) = parse_request_binary(&request, "需要二进制 RGBA 子图缓冲")?;
     let x = meta.get("x").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
     let y = meta.get("y").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
     let w = meta.get("w").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
@@ -1479,7 +1419,7 @@ fn push_ten_view_tile(state: State<AppState>, request: Request<'_>) -> Result<()
     let tile_name = meta.get("tileName").and_then(|v| v.as_str()).unwrap_or("tile").to_string();
     let mut guard = state.ten_view_session.lock().map_err(|_| "锁异常")?;
     let sess = guard.as_mut().ok_or("未初始化十视图导出会话")?;
-    sess.push_tile(x, y, w, h, tile_name, raw[data_off..].to_vec())
+    sess.push_tile(x, y, w, h, tile_name, body.to_vec())
 }
 
 #[tauri::command]

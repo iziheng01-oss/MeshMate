@@ -137,8 +137,8 @@ pub fn validate_download_url(download_url: &str) -> Result<(), String> {
     if url.is_empty() {
         return Err("下载链接为空".into());
     }
-    if url.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return Err("下载链接包含非法空白或控制字符".into());
+    if url.chars().any(|c| c.is_control() || c.is_whitespace()) || url.contains('\\') || url.contains("..") {
+        return Err("下载链接包含非法空白、反斜杠、路径穿越或控制字符".into());
     }
     let allowed = ALLOWED_DOWNLOAD_PREFIXES
         .iter()

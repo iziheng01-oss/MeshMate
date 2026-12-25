@@ -594,7 +594,6 @@ const EN = {
 
 const ZH = {
   'app.title': 'MeshMate — 模助',
-  'brand.sub': '模助',
   'hk.toggle_ortho': '切换正交/透视',
   'hk.grab': '移动模型',
   'hk.rotate': '旋转模型',
@@ -812,6 +811,29 @@ const ZH = {
   'toast.themeDark': '深色主题 · 画布同步纯黑',
   'toast.themeLight': '浅色主题 · 画布同步纯白',
   'toast.triTipHeader': '当前可见总面数：{total}',
+
+  // Dynamic t() keys shared with HTML (prevents English fallback in Ctrl+K & runtime tooltips!)
+  'vl.multiDimsTitle': '已选模型独立尺寸',
+  'v.saveScene': '保存修改后的模型...',
+  'v.expSingle': '导出当前视角高清图 (PNG)',
+  'v.exp10Persp': '10单图 + 透视十视图 (50mm)',
+  'v.exp10Ortho': '10单图 + 正交十视图',
+  'top.blenderTitle': '点击配置 Blender 路径',
+  'fbx.resOk': '导出完成',
+  'v.toggleOrtho': '切换正交 / 透视',
+  'v.dispMatcapWire': '快照 + 线框',
+  'v.dispWire': '纯线框',
+  'v.viewFront': '正视图',
+  'v.viewBack': '后视图',
+  'v.viewRight': '右视图',
+  'v.viewLeft': '左视图',
+  'v.viewTop': '顶视图',
+  'v.viewBottom': '底视图',
+  'v.viewHome': 'Home 视图',
+  'v.isoTfl': '顶前左三维视图 (默认)',
+  'v.isoTfr': '顶前右三维视图',
+  'v.isoTbl': '顶后左三维视图',
+  'v.isoTbr': '顶后右三维视图',
 };
 
 export function getLang() {

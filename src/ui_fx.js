@@ -20,30 +20,17 @@ function escapeHtml(str) {
 }
 
 function renderInlineMarkdown(escapedText) {
-  const codeTokens = [];
-  // Protect inline code spans first
-  let s = escapedText.replace(/`([^`\n]+)`/g, (_, code) => {
-    const idx = codeTokens.length;
-    codeTokens.push(`<code>${code}</code>`);
-    return `\u0000CODE${idx}\u0000`;
-  });
-
-  // Safe links [label](https://...) or [label](http://...)
-  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
-    return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
-  });
-
-  // Bold **text** or __text__
-  s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
-  s = s.replace(/__([^_\n]+)__/g, '<strong>$1</strong>');
-
-  // Italic *text* or _text_
-  s = s.replace(/(^|[^\w*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
-  s = s.replace(/(^|[^\w_])_([^_\n]+)_(?!_)/g, '$1<em>$2</em>');
-
-  // Restore inline code tokens
-  s = s.replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => codeTokens[Number(idx)] || '');
-  return s;
+  const tokens = [];
+  const stash = (html) => { const idx = tokens.length; tokens.push(html); return `\u0000TOK${idx}\u0000`; };
+  // Protect inline code spans & safe links before bold/italic so underscores in URLs are never mangled
+  let s = escapedText.replace(/`([^`\n]+)`/g, (_, code) => stash(`<code>${code}</code>`));
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) =>
+    stash(`<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`));
+  s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+       .replace(/__([^_\n]+)__/g, '<strong>$1</strong>')
+       .replace(/(^|[^\w*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>')
+       .replace(/(^|[^\w_])_([^_\n]+)_(?!_)/g, '$1<em>$2</em>');
+  return s.replace(/\u0000TOK(\d+)\u0000/g, (_, idx) => tokens[Number(idx)] || '');
 }
 
 export function renderSafeMarkdown(md) {
@@ -173,28 +160,23 @@ export function hideTooltip() {
   if (tipEl) tipEl.classList.remove('show');
 }
 
+export function computeTooltipPosition(rect, tw, th, vw, vh, pad = 8, gap = 8) {
+  let x = rect.left + rect.width / 2 - tw / 2;
+  x = Math.max(pad, Math.min(Math.max(pad, vw - tw - pad), x));
+
+  // Default ABOVE the icon; flip below only if there isn't room above
+  let y = rect.top - th - gap;
+  if (y < pad) y = rect.bottom + gap;
+  y = Math.max(pad, Math.min(Math.max(pad, vh - th - pad), y));
+  return { x: Math.round(x), y: Math.round(y) };
+}
+
 function positionTooltip(target) {
   if (!tipEl || !target || !document.body.contains(target)) return hideTooltip();
   const rect = target.getBoundingClientRect();
   if (rect.width === 0 && rect.height === 0) return hideTooltip();
-
-  const pad = 8;
-  const gap = 8;
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const tw = tipEl.offsetWidth;
-  const th = tipEl.offsetHeight;
-
-  let x = rect.left + rect.width / 2 - tw / 2;
-  x = Math.max(pad, Math.min(vw - tw - pad, x));
-
-  let y = rect.bottom + gap;
-  if (y + th + pad > vh) {
-    y = rect.top - th - gap;
-  }
-  y = Math.max(pad, Math.min(vh - th - pad, y));
-
-  tipEl.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
+  const { x, y } = computeTooltipPosition(rect, tipEl.offsetWidth, tipEl.offsetHeight, window.innerWidth, window.innerHeight);
+  tipEl.style.transform = `translate3d(${x}px, ${y}px, 0)`;
 }
 
 function renderTooltipFor(target) {

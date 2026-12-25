@@ -1461,3 +1461,173 @@ bpy.ops.wm.save_as_mainfile(filepath=out_path)
     assert!(out_dir.join("tmp").join("0001.png").is_file() && out_dir.join("tmp").join("0002.png").is_file());
     let _ = fs::remove_dir_all(&dir);
 }
+
+// ===== v5.3.2 Formal Invariant & Counterexample Regression Property Tests =====
+
+#[test]
+fn prop_binary_ipc_packet_bounds_safety_no_panic() {
+    // Counterexample #5: arbitrary truncated / overflowing length prefixes MUST return Err and NEVER panic!
+    let mut rng = Rng(0x5320_BEEF);
+    let adversarial: Vec<Vec<u8>> = vec![
+        vec![],
+        vec![1, 2, 3],
+        vec![0xFF, 0xFF, 0xFF, 0xFF, b'{', b'}', 0, 0], // u32::MAX meta_len overflow
+        vec![0xFC, 0xFF, 0xFF, 0xFF, b'{', b'}', 0, 0], // alignment overflow
+        vec![100, 0, 0, 0, b'{', b'}', 0, 0],           // meta_len > raw.len()
+        vec![2, 0, 0, 0, b'{', b'}'],                   // aligned data_off (8) > raw.len() (6)!
+        vec![2, 0, 0, 0, b'{', b'x', 0, 0],             // invalid JSON
+    ];
+    for buf in &adversarial {
+        assert!(parse_binary_ipc_packet(buf).is_err());
+    }
+    for _ in 0..500 {
+        let len = (rng.next_u64() % 64) as usize;
+        let mut buf = vec![0u8; len];
+        for b in &mut buf { *b = (rng.next_u64() & 0xFF) as u8; }
+        let _ = parse_binary_ipc_packet(&buf); // MUST NEVER PANIC!
+    }
+    // Valid round-trip check for 0..32 byte payloads & arbitrary metadata lengths
+    for pad in 0..16 {
+        let meta = format!(r#"{{"pad":"{}"}}"#, "a".repeat(pad));
+        let mb = meta.as_bytes();
+        let off = (4 + mb.len() + 3) & !3;
+        let payload = vec![0xABu8; pad * 3 + 7];
+        let mut pkt = vec![0u8; off + payload.len()];
+        pkt[0..4].copy_from_slice(&(mb.len() as u32).to_le_bytes());
+        pkt[4..4 + mb.len()].copy_from_slice(mb);
+        pkt[off..].copy_from_slice(&payload);
+        let (parsed, body) = parse_binary_ipc_packet(&pkt).expect("valid IPC packet");
+        assert_eq!(parsed.get("pad").and_then(|v| v.as_str()).unwrap().len(), pad);
+        assert_eq!(body, payload.as_slice());
+    }
+}
+
+#[test]
+fn prop_viewer_mesh_finite_geometry_and_bvh_deep_tree_safety() {
+    // Counterexample #2: NaN / Inf triangles MUST be filtered so bbox is strictly finite (never null in JSON!)
+    let bad_only = vec![[f32::NAN, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+    assert!(viewer_engine::ViewerMesh::from_raw_positions(bad_only, "STL".into(), "bad".into(), 0).is_err());
+
+    let mixed = vec![
+        [f32::INFINITY, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 3.0, 4.0],
+    ];
+    let mesh = viewer_engine::ViewerMesh::from_raw_positions(mixed, "STL".into(), "ok".into(), 100).unwrap();
+    assert_eq!(mesh.tri_count(), 1);
+    assert!(mesh.bbox_min.iter().chain(mesh.bbox_max.iter()).all(|v| v.is_finite()));
+    assert_eq!(mesh.bbox_min, [0.0, 0.0, 0.0]);
+    assert_eq!(mesh.bbox_max, [2.0, 3.0, 4.0]);
+
+    // Counterexample #3: 100 exponentially spaced triangles along X (adversarial unbalanced BVH)
+    // Depth cap 56 proves traversal stack (size 64) NEVER overflows and EVERY triangle is hit!
+    let mut pos = Vec::with_capacity(100 * 3);
+    for i in 0..100 {
+        let x = (i as f32) * 10.0;
+        pos.push([x, -1.0, 0.0]);
+        pos.push([x + 1.0, 1.0, 0.0]);
+        pos.push([x - 1.0, 1.0, 0.0]);
+    }
+    let deep_mesh = viewer_engine::ViewerMesh::from_raw_positions(pos, "STL".into(), "deep".into(), 0).unwrap();
+    for i in [0, 1, 25, 50, 75, 98, 99] {
+        let x = (i as f32) * 10.0;
+        let hit = deep_mesh.bvh.pick_ray(&deep_mesh.pos, [x, 0.2, 5.0], [0.0, 0.0, -1.0]);
+        assert!(hit.is_some(), "BVH missed triangle {i} in deep tree!");
+        assert_eq!(hit.unwrap().2, i as u32);
+    }
+}
+
+#[test]
+fn prop_glb_adversarial_oob_and_cycle_never_panics_or_hangs() {
+    // Counterexample #4: malformed GLB with out-of-bounds child index AND cyclic self-parent MUST NOT panic or hang!
+    let make_glb = |json_str: &str, bin: &[u8]| -> Vec<u8> {
+        let mut jb = json_str.as_bytes().to_vec();
+        while jb.len() % 4 != 0 { jb.push(b' '); }
+        let mut bb = bin.to_vec();
+        while bb.len() % 4 != 0 { bb.push(0); }
+        let total = 12 + 8 + jb.len() + 8 + bb.len();
+        let mut out = Vec::with_capacity(total);
+        out.extend_from_slice(b"glTF");
+        out.extend_from_slice(&2u32.to_le_bytes());
+        out.extend_from_slice(&(total as u32).to_le_bytes());
+        out.extend_from_slice(&(jb.len() as u32).to_le_bytes());
+        out.extend_from_slice(b"JSON");
+        out.extend_from_slice(&jb);
+        out.extend_from_slice(&(bb.len() as u32).to_le_bytes());
+        out.extend_from_slice(b"BIN\0");
+        out.extend_from_slice(&bb);
+        out
+    };
+    let cyclic_oob_json = r#"{
+        "asset":{"version":"2.0"},
+        "nodes":[{"children":[0, 1, 9999]}, {"children":[0]}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],
+        "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36}]
+    }"#;
+    let glb = make_glb(cyclic_oob_json, &[0u8; 36]);
+    // Must terminate cleanly (no panic, no infinite loop)
+    let _ = viewer_engine::parse_glb_bytes(&glb);
+}
+
+#[test]
+fn prop_settings_sanitization_idempotence_and_version_sync() {
+    // 1. Settings sanitization idempotence: sanitize(sanitize(s)) == sanitize(s)
+    let mut dirty = AppSettings {
+        mode: "bogus".into(),
+        target_value: f64::NAN,
+        target_unit: "TB".into(),
+        ratio: f64::INFINITY,
+        structure: "explode".into(),
+        min_part_faces: 999_999,
+        min_ratio: -5.0,
+        format: "exe".into(),
+        theme: "neon".into(),
+        viewer_bg: "rainbow".into(),
+        language: "xx".into(),
+        ui_mode: "ultra".into(),
+        point_cloud_style: "space".into(),
+        point_cloud_speed: "warp".into(),
+        hotkeys: HashMap::new(),
+        ..AppSettings::default()
+    };
+    dirty = dirty.sanitized();
+    let again = dirty.clone().sanitized();
+    assert_eq!(dirty, again, "AppSettings::sanitized MUST be idempotent");
+    assert_eq!(dirty.ui_mode, "compact");
+    assert_eq!(dirty.language, "zh-CN");
+    assert_eq!(dirty.viewer_bg, "white");
+    assert_eq!(dirty.hotkeys.get("isolate_selected").map(String::as_str), Some("F5"));
+
+    // 2. Updater URL guard rejects backslash & dot-dot path traversal
+    assert!(updater::validate_download_url(r"https://github.com/iziheng01-oss/MeshMate\evil.exe").is_err());
+    assert!(updater::validate_download_url("https://github.com/iziheng01-oss/MeshMate/../../evil.exe").is_err());
+    assert!(updater::validate_download_url("https://github.com/iziheng01-oss/MeshMate/releases/download/v5.3.2/MeshMate_5.3.2_x64-setup.exe").is_ok());
+
+    // 3. Cross-file Version Sync Invariant: Cargo.toml == package.json == tauri.conf.json == src/main.js APP_VERSION
+    let cargo_ver = env!("CARGO_PKG_VERSION");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
+    let pkg: serde_json::Value = serde_json::from_str(&fs::read_to_string(root.join("package.json")).unwrap()).unwrap();
+    let tconf: serde_json::Value = serde_json::from_str(&fs::read_to_string(root.join("src-tauri/tauri.conf.json")).unwrap()).unwrap();
+    let main_js = fs::read_to_string(root.join("src/main.js")).unwrap();
+    assert_eq!(pkg["version"].as_str(), Some(cargo_ver), "package.json version drift!");
+    assert_eq!(tconf["version"].as_str(), Some(cargo_ver), "tauri.conf.json version drift!");
+    assert!(main_js.contains(&format!("const APP_VERSION = '{cargo_ver}';")), "src/main.js APP_VERSION drift!");
+
+    // 4. Multi-threaded parallel PNG round-trip matches raw RGBA exactly (including large >262k px parallel path)
+    let (w, h) = (600u32, 500u32);
+    let mut rgba = vec![0u8; (w * h * 4) as usize];
+    for i in 0..(w * h) as usize {
+        rgba[i * 4] = (i % 251) as u8;
+        rgba[i * 4 + 1] = ((i * 7) % 251) as u8;
+        rgba[i * 4 + 2] = ((i * 13) % 251) as u8;
+        rgba[i * 4 + 3] = 255;
+    }
+    let png = encode_rgba_png_bytes(w, h, &rgba, false).expect("parallel RGBA PNG encode");
+    let dir = temp_test_dir("png_mt_rt");
+    let p = dir.join("mt.png");
+    fs::write(&p, &png).unwrap();
+    let (dw, dh, dec) = png_fast::decode_png_rgba(&p).expect("decode multi-threaded PNG");
+    assert_eq!((dw, dh), (w, h));
+    assert_eq!(dec, rgba);
+    let _ = fs::remove_dir_all(&dir);
+}

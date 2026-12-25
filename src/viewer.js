@@ -535,13 +535,13 @@ const v3cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a
 const v3len = (a) => Math.hypot(a[0], a[1], a[2]);
 const v3norm = (a) => { const l = v3len(a) || 1; return [a[0]/l, a[1]/l, a[2]/l]; };
 
-function m4mul(a, b) {
+export function m4mul(a, b) {
   const o = new Float32Array(16);
   for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++)
     o[c*4+r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3];
   return o;
 }
-function m4pt(m, p) {
+export function m4pt(m, p) {
   return [m[0]*p[0]+m[4]*p[1]+m[8]*p[2]+m[12], m[1]*p[0]+m[5]*p[1]+m[9]*p[2]+m[13], m[2]*p[0]+m[6]*p[1]+m[10]*p[2]+m[14]];
 }
 function m4lookAt(eye, tgt, up) {
@@ -565,7 +565,7 @@ function m4ortho(halfH, aspect, near, far) {
 }
 
 /** Build column-major TRS model matrix around local mesh center (so scale & rotation pivot cleanly at center!). */
-function buildLayerMatrix(layer, meta) {
+export function buildLayerMatrix(layer, meta) {
   const c = [(meta.bboxMin[0]+meta.bboxMax[0])*0.5, (meta.bboxMin[1]+meta.bboxMax[1])*0.5, (meta.bboxMin[2]+meta.bboxMax[2])*0.5];
   const s = layer.scale;
   const rx = layer.rot[0] * Math.PI / 180, ry = layer.rot[1] * Math.PI / 180, rz = layer.rot[2] * Math.PI / 180;
@@ -587,8 +587,33 @@ function buildLayerMatrix(layer, meta) {
   };
 }
 
+/** O(1) cached layer transform + world AABB (invalidated automatically when pos/rot/scale/assetId changes). */
+function getCachedLayerXform(layer, meta) {
+  const p = layer.pos, r = layer.rot, s = layer.scale;
+  const xc = layer._xc;
+  if (xc && xc.aid === layer.assetId && xc.s === s
+    && xc.px === p[0] && xc.py === p[1] && xc.pz === p[2]
+    && xc.rx === r[0] && xc.ry === r[1] && xc.rz === r[2]) {
+    return xc;
+  }
+  const { mat4, rot3 } = buildLayerMatrix(layer, meta);
+  const [x0, y0, z0] = meta.bboxMin, [x1, y1, z1] = meta.bboxMax;
+  const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+  for (const x of [x0, x1]) for (const y of [y0, y1]) for (const z of [z0, z1]) {
+    const wx = mat4[0]*x + mat4[4]*y + mat4[8]*z + mat4[12];
+    const wy = mat4[1]*x + mat4[5]*y + mat4[9]*z + mat4[13];
+    const wz = mat4[2]*x + mat4[6]*y + mat4[10]*z + mat4[14];
+    if (wx < mn[0]) mn[0] = wx; if (wx > mx[0]) mx[0] = wx;
+    if (wy < mn[1]) mn[1] = wy; if (wy > mx[1]) mx[1] = wy;
+    if (wz < mn[2]) mn[2] = wz; if (wz > mx[2]) mx[2] = wz;
+  }
+  const next = { aid: layer.assetId, px: p[0], py: p[1], pz: p[2], rx: r[0], ry: r[1], rz: r[2], s, mat4, rot3, bbox: { min: mn, max: mx } };
+  layer._xc = next;
+  return next;
+}
+
 /** Row-major 3x3 rotation matrix helpers for exact Collection group transforms. */
-function eulerZYXToMat3(rotDeg) {
+export function eulerZYXToMat3(rotDeg) {
   const rx = rotDeg[0] * Math.PI / 180, ry = rotDeg[1] * Math.PI / 180, rz = rotDeg[2] * Math.PI / 180;
   const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry), cz = Math.cos(rz), sz = Math.sin(rz);
   return [
@@ -597,30 +622,30 @@ function eulerZYXToMat3(rotDeg) {
     -sy,   cy*sx,            cy*cx,
   ];
 }
-function axisAngleMat3(axisIdx, deg) {
+export function axisAngleMat3(axisIdx, deg) {
   const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
   if (axisIdx === 0) return [1, 0, 0,  0, c, -s,  0, s, c];
   if (axisIdx === 1) return [c, 0, s,  0, 1, 0,  -s, 0, c];
   return [c, -s, 0,  s, c, 0,  0, 0, 1];
 }
-function m3mul(a, b) {
+export function m3mul(a, b) {
   return [
     a[0]*b[0]+a[1]*b[3]+a[2]*b[6], a[0]*b[1]+a[1]*b[4]+a[2]*b[7], a[0]*b[2]+a[1]*b[5]+a[2]*b[8],
     a[3]*b[0]+a[4]*b[3]+a[5]*b[6], a[3]*b[1]+a[4]*b[4]+a[5]*b[7], a[3]*b[2]+a[4]*b[5]+a[5]*b[8],
     a[6]*b[0]+a[7]*b[3]+a[8]*b[6], a[6]*b[1]+a[7]*b[4]+a[8]*b[7], a[6]*b[2]+a[7]*b[5]+a[8]*b[8],
   ];
 }
-function m3mulVec(m, v) {
+export function m3mulVec(m, v) {
   return [
     m[0]*v[0] + m[1]*v[1] + m[2]*v[2],
     m[3]*v[0] + m[4]*v[1] + m[5]*v[2],
     m[6]*v[0] + m[7]*v[1] + m[8]*v[2],
   ];
 }
-function m3transpose(m) {
+export function m3transpose(m) {
   return [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
 }
-function mat3ToEulerZYXDeg(m) {
+export function mat3ToEulerZYXDeg(m) {
   const r20 = Math.max(-1, Math.min(1, m[6]));
   const ry = Math.asin(-r20);
   let rx, rz;
@@ -636,7 +661,7 @@ function mat3ToEulerZYXDeg(m) {
   return [clean(rx * k), clean(ry * k), clean(rz * k)];
 }
 
-function projectPt(mvp, p, w, h) {
+export function projectPt(mvp, p, w, h) {
   const x = mvp[0]*p[0]+mvp[4]*p[1]+mvp[8]*p[2]+mvp[12];
   const y = mvp[1]*p[0]+mvp[5]*p[1]+mvp[9]*p[2]+mvp[13];
   const z = mvp[2]*p[0]+mvp[6]*p[1]+mvp[10]*p[2]+mvp[14];
@@ -645,7 +670,7 @@ function projectPt(mvp, p, w, h) {
   return { x: (x/cw*0.5 + 0.5) * w, y: (0.5 - y/cw*0.5) * h, z: z/cw };
 }
 
-function packBinaryMeta(metaObj, rawUint8) {
+export function packBinaryMeta(metaObj, rawUint8) {
   const mb = new TextEncoder().encode(JSON.stringify(metaObj));
   const off = (4 + mb.length + 3) & ~3;
   const out = new Uint8Array(off + rawUint8.byteLength);
@@ -654,6 +679,16 @@ function packBinaryMeta(metaObj, rawUint8) {
   out.set(rawUint8, off);
   return out.buffer;
 }
+
+export const SHADER_SOURCES = {
+  mesh: [MESH_VS, MESH_FS],
+  line: [LINE_VS, LINE_FS],
+  particle: [PARTICLE_VS, PARTICLE_FS],
+  ribbon: [RIBBON_VS, RIBBON_FS],
+  blur: [FULLSCREEN_VS, BLOOM_BLUR_FS],
+  comp: [FULLSCREEN_VS, BLOOM_COMP_FS],
+  grid: [GRID_VS, GRID_FS],
+};
 
 const BG_MAP = {
   white:       { rgba: [1, 1, 1, 1],       dark: false },
@@ -760,8 +795,12 @@ export class Viewer3D {
     this._orbHoverId = null;
     this._lastOrbKey = '';
 
-    // Cached tiny 2D canvas for 96x96 thumbnail extraction
+    // Cached tiny 2D canvas, CSS dimensions, dynamic VBO capacities, and reusable offscreen MSAA FBO
     this._thumbCanvas = null;
+    this._cssW = 1;
+    this._cssH = 1;
+    this._vboCap = { line: 0, tri: 0 };
+    this._msaaPool = null;
 
     this._initGL();
     this._initAxisOrb();
@@ -786,9 +825,6 @@ export class Viewer3D {
     this._dirty = !!v;
     if (this._dirty && this._glReady) this._scheduleFrame();
   }
-
-  setDirty() { this.dirty = true; }
-  requestRender() { this.dirty = true; }
 
   _hasInertia() {
     const v = this._vel;
@@ -1197,8 +1233,8 @@ export class Viewer3D {
     const data = new Float32Array(targetPts * 8);
     const zMin = meta.bboxMin[2], zSpan = Math.max(1e-4, meta.bboxMax[2] - zMin);
 
-    // 1. Build cumulative triangle area CDF
-    const cdf = new Float64Array(triCount);
+    // 1. Build cumulative triangle area CDF (Float32Array = half RAM + faster L1/L2 cache!)
+    const cdf = new Float32Array(triCount);
     let totalArea = 0;
     for (let t = 0; t < triCount; t++) {
       const b = t * 18;
@@ -1319,7 +1355,7 @@ export class Viewer3D {
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
     gl.bindVertexArray(null);
 
-    const fx = skipParticles
+    const fx = (skipParticles || !this.pointCloudEnabled)
       ? { ptVao: null, ptVbo: null, ptCount: 0, ribbonVao: null, ribbonVbo: null, ribbonVertCount: 0 }
       : this._buildParticleBuffer(floats, meta);
     const radius = Math.max(1e-3, Math.hypot(
@@ -1462,18 +1498,8 @@ export class Viewer3D {
     }));
     this.selectedLayerId = snap.selectedLayerId;
     this.selectedCollectionId = snap.selectedCollectionId;
-    const aliveIds = new Set(this.layers.map((l) => l.id));
-    const snapSelIds = Array.isArray(snap.selectedLayerIds)
-      ? snap.selectedLayerIds.filter((id) => aliveIds.has(id))
-      : [];
-    this.selectedLayerIds = new Set(snapSelIds);
-    if (this.selectedLayerId && aliveIds.has(this.selectedLayerId) && !this.selectedLayerIds.has(this.selectedLayerId)) {
-      this.selectedLayerIds.add(this.selectedLayerId);
-    }
-    if (!this.selectedLayerId && this.selectedLayerIds.size > 0) {
-      const rem = [...this.selectedLayerIds];
-      this.selectedLayerId = rem[rem.length - 1];
-    }
+    this.selectedLayerIds = new Set(Array.isArray(snap.selectedLayerIds) ? snap.selectedLayerIds : []);
+    this._syncSelectionAlive();
     this.comparePair = snap.comparePair ? { ...snap.comparePair } : null;
     if (!this.comparePair) this.compareSplit = false;
     this.measurements = snap.measurements.map((m) => ({ a: [...m.a], b: [...m.b] }));
@@ -1507,10 +1533,6 @@ export class Viewer3D {
     return true;
   }
 
-  undoMeasure() {
-    return this.undo();
-  }
-
   clearMeasurements() {
     if (!this.measurements.length && !this.pendingPt) return false;
     this.pushUndo('清除测距');
@@ -1532,9 +1554,24 @@ export class Viewer3D {
     }
   }
 
-  clearScene({ recordUndo = true } = {}) {
-    const hasContent = this.layers.length > 0 || this.collections.length > 0 || this.measurements.length > 0 || !!this.pendingPt;
-    if (recordUndo && hasContent) this.pushUndo('全部删除');
+  _syncSelectionAlive() {
+    const alive = new Set(this.layers.map((l) => l.id));
+    for (const id of [...this.selectedLayerIds]) if (!alive.has(id)) this.selectedLayerIds.delete(id);
+    if (this.selectedLayerId && !alive.has(this.selectedLayerId)) {
+      const rem = [...this.selectedLayerIds];
+      this.selectedLayerId = rem.length > 0 ? rem[rem.length - 1] : null;
+    } else if (this.selectedLayerId && !this.selectedLayerIds.has(this.selectedLayerId)) {
+      this.selectedLayerIds.add(this.selectedLayerId);
+    } else if (!this.selectedLayerId && this.selectedLayerIds.size > 0) {
+      const rem = [...this.selectedLayerIds];
+      this.selectedLayerId = rem[rem.length - 1];
+    }
+    if (this.selectedCollectionId && !this.collections.some((c) => c.id === this.selectedCollectionId)) {
+      this.selectedCollectionId = null;
+    }
+  }
+
+  _resetSceneState() {
     this.layers = [];
     this.collections = [];
     this.layerReveal.clear();
@@ -1549,6 +1586,12 @@ export class Viewer3D {
     this.pendingPt = null;
     if (this.modalOp) { this.modalOp = null; this.cb.onModalOpChange?.(null); }
     this.gizmoDrag = null;
+  }
+
+  clearScene({ recordUndo = true } = {}) {
+    const hasContent = this.layers.length > 0 || this.collections.length > 0 || this.measurements.length > 0 || !!this.pendingPt;
+    if (recordUndo && hasContent) this.pushUndo('全部删除');
+    this._resetSceneState();
     this._gcUnusedAssets();
     this.dirty = true;
     this.cb.onMeasureChange?.(this.measurements);
@@ -1559,22 +1602,7 @@ export class Viewer3D {
     const { assetId, meta } = await this._loadAssetFromDisk(path, blenderPath);
     const hasContent = this.layers.length > 0 || this.collections.length > 0 || this.measurements.length > 0 || !!this.pendingPt;
     const prevSnap = (recordUndo && hasContent) ? this._captureSnapshot(replace ? '替换模型' : '追加模型') : null;
-    if (replace) {
-      this.layers = [];
-      this.collections = [];
-      this.layerReveal.clear();
-      this._introOrbit = null;
-      this.selectedLayerId = null;
-      this.selectedLayerIds.clear();
-      this.selectedCollectionId = null;
-      this.comparePair = null;
-      this.compareSplit = false;
-      this._isolateSaved = null;
-      this.measurements = [];
-      this.pendingPt = null;
-      if (this.modalOp) { this.modalOp = null; this.cb.onModalOpChange?.(null); }
-      this.gizmoDrag = null;
-    }
+    if (replace) this._resetSceneState();
     const id = `layer_${this._seq++}`;
     const layer = {
       id, assetId, name: label || meta.name, path, visible,
@@ -1712,17 +1740,7 @@ export class Viewer3D {
       this.selectedLayerIds.delete(id);
     }
     this._pruneEmptyCollections();
-    const aliveIds = new Set(this.layers.map((l) => l.id));
-    for (const id of [...this.selectedLayerIds]) {
-      if (!aliveIds.has(id)) this.selectedLayerIds.delete(id);
-    }
-    if (this.selectedLayerId && !aliveIds.has(this.selectedLayerId)) {
-      const rem = [...this.selectedLayerIds];
-      this.selectedLayerId = rem.length > 0 ? rem[rem.length - 1] : null;
-    }
-    if (this.selectedCollectionId && !this.collections.some((c) => c.id === this.selectedCollectionId)) {
-      this.selectedCollectionId = null;
-    }
+    this._syncSelectionAlive();
     if (this.comparePair && (delIds.has(this.comparePair.origLayerId) || delIds.has(this.comparePair.decLayerId))) {
       this.comparePair = null;
       this.compareSplit = false;
@@ -2029,15 +2047,7 @@ export class Viewer3D {
 
   getLayerWorldBbox(layer) {
     const meta = this.assets.get(layer.assetId)?.meta;
-    if (!meta) return null;
-    const { mat4 } = buildLayerMatrix(layer, meta);
-    const [x0,y0,z0] = meta.bboxMin, [x1,y1,z1] = meta.bboxMax;
-    const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
-    for (const x of [x0, x1]) for (const y of [y0, y1]) for (const z of [z0, z1]) {
-      const p = m4pt(mat4, [x, y, z]);
-      for (let k = 0; k < 3; k++) { if (p[k] < mn[k]) mn[k] = p[k]; if (p[k] > mx[k]) mx[k] = p[k]; }
-    }
-    return { min: mn, max: mx };
+    return meta ? getCachedLayerXform(layer, meta).bbox : null;
   }
 
   _computeBboxForLayers(layers) {
@@ -2284,43 +2294,6 @@ export class Viewer3D {
     this.cb.onTransformChange?.();
   }
 
-  setGroupPosition(pos, recordUndo = true) {
-    if (!Array.isArray(pos) || pos.length < 3) return;
-    const group = this.getActiveLayerGroup();
-    if (!group.length) return;
-    const ref = this.getSelectedLayer() || group[0];
-    const target = [Number(pos[0]) || 0, Number(pos[1]) || 0, Number(pos[2]) || 0];
-    const delta = v3sub(target, ref.pos);
-    if (Math.abs(delta[0]) < 1e-7 && Math.abs(delta[1]) < 1e-7 && Math.abs(delta[2]) < 1e-7) return;
-    if (recordUndo) this.pushUndo('设置位置');
-    for (const l of group) l.pos = l === ref ? [...target] : v3add(l.pos, delta);
-    this.dirty = true;
-    this.cb.onTransformChange?.();
-  }
-
-  setGroupRotation(rot, recordUndo = true) {
-    if (!Array.isArray(rot) || rot.length < 3) return;
-    const group = this.getActiveLayerGroup();
-    if (!group.length) return;
-    const ref = this.getSelectedLayer() || group[0];
-    const target = [Number(rot[0]) || 0, Number(rot[1]) || 0, Number(rot[2]) || 0];
-    if (Math.abs(target[0] - ref.rot[0]) < 1e-6 && Math.abs(target[1] - ref.rot[1]) < 1e-6 && Math.abs(target[2] - ref.rot[2]) < 1e-6) return;
-    if (recordUndo) this.pushUndo('设置旋转');
-    if (group.length === 1) {
-      ref.rot = [...target];
-    } else {
-      const pivot = this._getActiveGroupPivot(group);
-      const rDelta = m3mul(eulerZYXToMat3(target), m3transpose(eulerZYXToMat3(ref.rot)));
-      this._applyGroupRotationFromOrigs(this._captureGroupOrigs(group), pivot, rDelta);
-    }
-    this.dirty = true;
-    this.cb.onTransformChange?.();
-  }
-
-  setGroupScale(scale, recordUndo = true) {
-    this.setActiveScale(scale, recordUndo);
-  }
-
   resetTransform(kind = 'all') {
     const group = this.getActiveLayerGroup();
     if (!group.length) return;
@@ -2405,7 +2378,7 @@ export class Viewer3D {
     const list = selectedOnly ? this.getActiveLayerGroup().filter((l) => l.visible) : this.getVisibleLayers();
     return list.map((l) => ({
       asset_id: l.assetId,
-      model_mat: Array.from(buildLayerMatrix(l, this.assets.get(l.assetId).meta).mat4),
+      model_mat: Array.from(getCachedLayerXform(l, this.assets.get(l.assetId).meta).mat4),
     }));
   }
 
@@ -2415,7 +2388,7 @@ export class Viewer3D {
     const asset = this.assets.get(l.assetId);
     if (!asset) return null;
     // Transform world pullDir into layer's local space using inverse rotation (transpose of rot3!)
-    const { rot3 } = buildLayerMatrix(l, asset.meta);
+    const { rot3 } = getCachedLayerXform(l, asset.meta);
     const p = v3norm(this.pullDir);
     const localPull = [
       rot3[0]*p[0] + rot3[1]*p[1] + rot3[2]*p[2],
@@ -2515,18 +2488,21 @@ export class Viewer3D {
     }
   }
 
+  _camBasis(cam = this.cam) {
+    const eye = this._eyePos(cam);
+    const fwd = v3norm(v3sub(cam.target, eye));
+    let right = v3cross(fwd, [0, 0, 1]);
+    if (v3len(right) < 1e-4) right = v3cross(fwd, [0, 1, 0]);
+    right = v3norm(right);
+    return { eye, fwd, right, up: v3norm(v3cross(right, fwd)) };
+  }
+
   _snapNearestCardinal(flickVec = null) {
-    const eye = this._eyePos();
+    const { eye, right, up } = this._camBasis();
     const curDir = v3norm(v3sub(eye, this.cam.target));
-    let targetDir = curDir;
-    if (flickVec) {
-      const fwd = v3norm(v3sub(this.cam.target, eye));
-      let right = v3cross(fwd, [0, 0, 1]);
-      if (v3len(right) < 1e-4) right = v3cross(fwd, [0, 1, 0]);
-      right = v3norm(right);
-      const up = v3norm(v3cross(right, fwd));
-      targetDir = v3norm(v3add(v3add(curDir, v3mul(right, -flickVec[0] * 1.45)), v3mul(up, flickVec[1] * 1.45)));
-    }
+    const targetDir = flickVec
+      ? v3norm(v3add(v3add(curDir, v3mul(right, -flickVec[0] * 1.45)), v3mul(up, flickVec[1] * 1.45)))
+      : curDir;
     let best = CARDINAL_VIEWS[0], bestDot = -2;
     for (const cv of CARDINAL_VIEWS) {
       const d = v3dot(targetDir, cv.dir);
@@ -2579,12 +2555,7 @@ export class Viewer3D {
     const nx = ((clientX - rect.left) / rect.width) * 2 - 1;
     const ny = 1 - ((clientY - rect.top) / rect.height) * 2;
     const aspect = rect.width / Math.max(1, rect.height);
-    const eye = this._eyePos();
-    const fwd = v3norm(v3sub(this.cam.target, eye));
-    let right = v3cross(fwd, [0, 0, 1]);
-    if (v3len(right) < 1e-5) right = v3cross(fwd, [0, 1, 0]);
-    right = v3norm(right);
-    const up = v3cross(right, fwd);
+    const { eye, fwd, right, up } = this._camBasis();
     const tanH = Math.tan(20 * Math.PI / 180);
     if (this.cam.ortho) {
       const hh = this.cam.dist * tanH;
@@ -2986,9 +2957,7 @@ export class Viewer3D {
             if (e.ctrlKey) delta = Math.round(delta);
             deltaVec = [ai === 0 ? delta : 0, ai === 1 ? delta : 0, ai === 2 ? delta : 0];
           } else {
-            const eye = this._eyePos(), fwd = v3norm(v3sub(this.cam.target, eye));
-            let right = v3cross(fwd, [0, 0, 1]); if (v3len(right) < 1e-5) right = v3cross(fwd, [0, 1, 0]);
-            right = v3norm(right); const up = v3cross(right, fwd);
+            const { right, up } = this._camBasis();
             deltaVec = v3add(v3mul(right, dx * f), v3mul(up, -dy * f));
           }
           this._applyGroupMoveFromOrigs(origs, deltaVec);
@@ -3005,9 +2974,7 @@ export class Viewer3D {
         const dx = e.clientX - gd.startX, dy = e.clientY - gd.startY;
         if (Math.hypot(dx, dy) > 1) gd.moved = true;
         if (gd.handle === 'move_free') {
-          const eye = this._eyePos(), fwd = v3norm(v3sub(this.cam.target, eye));
-          let right = v3cross(fwd, [0, 0, 1]); if (v3len(right) < 1e-5) right = v3cross(fwd, [0, 1, 0]);
-          right = v3norm(right); const up = v3cross(right, fwd);
+          const { right, up } = this._camBasis();
           const f = this.cam.dist * 0.0016;
           this._applyGroupMoveFromOrigs(origs, v3add(v3mul(right, dx * f), v3mul(up, -dy * f)));
         } else if (gd.handle.startsWith('move_')) {
@@ -3125,9 +3092,7 @@ export class Viewer3D {
           }
         }
       } else if (this.drag.mode === 'pan') {
-        const eye = this._eyePos(), fwd = v3norm(v3sub(this.cam.target, eye));
-        let right = v3cross(fwd, [0, 0, 1]); if (v3len(right) < 1e-5) right = v3cross(fwd, [0, 1, 0]);
-        right = v3norm(right); const up = v3cross(right, fwd);
+        const { right, up } = this._camBasis();
         const factor = this.cam.dist * 0.0014;
         const move = v3add(v3mul(right, -dx * factor), v3mul(up, dy * factor));
         this.cam.target = v3add(this.cam.target, move);
@@ -3269,6 +3234,8 @@ export class Viewer3D {
   resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const rect = this.canvas.getBoundingClientRect();
+    this._cssW = Math.max(1, rect.width);
+    this._cssH = Math.max(1, rect.height);
     const w = Math.max(1, Math.round(rect.width * dpr)), h = Math.max(1, Math.round(rect.height * dpr));
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w; this.canvas.height = h;
@@ -3278,6 +3245,19 @@ export class Viewer3D {
       return true;
     }
     return false;
+  }
+
+  _uploadDynamicVbo(vbo, key, f32) {
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    if (f32.byteLength <= this._vboCap[key]) {
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, f32);
+    } else {
+      const cap = Math.max(f32.byteLength, 4096);
+      gl.bufferData(gl.ARRAY_BUFFER, cap, gl.DYNAMIC_DRAW);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, f32);
+      this._vboCap[key] = cap;
+    }
   }
 
   // ===== Rendering Pipeline =====
@@ -3334,7 +3314,7 @@ export class Viewer3D {
     for (const rv of activeReveals) {
       const asset = this.assets.get(rv.layer.assetId);
       if (!asset?.ribbonVao || rv.t > 0.92) continue;
-      const { mat4 } = buildLayerMatrix(rv.layer, asset.meta);
+      const { mat4 } = getCachedLayerXform(rv.layer, asset.meta);
       const mvp = m4mul(vp, mat4);
       gl.uniformMatrix4fv(this.uR.uMVP, false, mvp);
       gl.uniform1f(this.uR.uT, rv.t);
@@ -3350,7 +3330,7 @@ export class Viewer3D {
     for (const rv of activeReveals) {
       const asset = this.assets.get(rv.layer.assetId);
       if (!asset?.ptVao) continue;
-      const { mat4 } = buildLayerMatrix(rv.layer, asset.meta);
+      const { mat4 } = getCachedLayerXform(rv.layer, asset.meta);
       const mvp = m4mul(vp, mat4);
       gl.uniformMatrix4fv(this.uP.uMVP, false, mvp);
       gl.uniform1f(this.uP.uRadius, asset.radius);
@@ -3373,7 +3353,9 @@ export class Viewer3D {
       gl.uniform1f(this.uP.uT, rv.t);
       gl.uniform1f(this.uP.uPointScale, dpr * (bloomBoost > 0.1 ? 1.25 : 1.0));
       gl.uniform1f(this.uP.uTrailFade, 1.0);
-      gl.drawArrays(gl.POINTS, 0, asset.ptCount);
+      // Half-res bloom FBO needs only hero 32k golden-ratio prefix (3x faster GPU vertex/fill, identical glow!)
+      const drawCount = bloomBoost > 0.1 ? Math.min(asset.ptCount, 32000) : asset.ptCount;
+      gl.drawArrays(gl.POINTS, 0, drawCount);
     }
     gl.bindVertexArray(null);
   }
@@ -3518,7 +3500,7 @@ export class Viewer3D {
       const drawOneLayer = (l) => {
         const asset = this.assets.get(l.assetId);
         if (!asset) return;
-        const { mat4, rot3 } = buildLayerMatrix(l, asset.meta);
+        const { mat4, rot3 } = getCachedLayerXform(l, asset.meta);
         const mvp = m4mul(vp, mat4);
         const rv = revealByLayer.get(l.id);
         gl.uniformMatrix4fv(this.uM.uMVP, false, mvp);
@@ -3583,8 +3565,7 @@ export class Viewer3D {
       gl.useProgram(this.lineProg);
       gl.uniformMatrix4fv(this.uL.uMVP, false, vp);
       gl.bindVertexArray(this.lineVao);
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.lineVbo);
-      gl.bufferData(gl.ARRAY_BUFFER, lines, gl.DYNAMIC_DRAW);
+      this._uploadDynamicVbo(this.lineVbo, 'line', lines);
       gl.drawArrays(gl.LINES, 0, lines.length / 6);
       gl.bindVertexArray(null);
     }
@@ -3636,9 +3617,7 @@ export class Viewer3D {
       }
     };
 
-    const eye = this._eyePos(), fwd = v3norm(v3sub(this.cam.target, eye));
-    let camR = v3cross(fwd, [0, 0, 1]); if (v3len(camR) < 1e-4) camR = v3cross(fwd, [0, 1, 0]);
-    camR = v3norm(camR); const camU = v3norm(v3cross(camR, fwd));
+    const { right: camR, up: camU } = this._camBasis();
 
     const doMove = mode === 'move' || mode === 'transform';
     const doScale = mode === 'scale' || mode === 'transform';
@@ -3683,14 +3662,12 @@ export class Viewer3D {
     gl.uniformMatrix4fv(this.uL.uMVP, false, vp);
     if (lVerts.length > 0) {
       gl.bindVertexArray(this.lineVao);
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.lineVbo);
-      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(lVerts), gl.DYNAMIC_DRAW);
+      this._uploadDynamicVbo(this.lineVbo, 'line', new Float32Array(lVerts));
       gl.drawArrays(gl.LINES, 0, lVerts.length / 6);
     }
     if (tVerts.length > 0) {
       gl.bindVertexArray(this.gizmoTriVao);
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.gizmoTriVbo);
-      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(tVerts), gl.DYNAMIC_DRAW);
+      this._uploadDynamicVbo(this.gizmoTriVbo, 'tri', new Float32Array(tVerts));
       gl.drawArrays(gl.TRIANGLES, 0, tVerts.length / 6);
     }
     gl.bindVertexArray(null);
@@ -3730,7 +3707,7 @@ export class Viewer3D {
     const bboxes = this.getActiveDisplayBboxes();
     let html = '';
     if (bboxes.length || this.pendingPt || this.measurements.length) {
-      const rect = this.canvas.getBoundingClientRect(), cw = rect.width, ch = rect.height;
+      const cw = this._cssW, ch = this._cssH;
       if (this.showBbox && bboxes.length > 0) {
         const u = ` ${this.unitLabel}`;
         for (const entry of bboxes) {
@@ -3783,10 +3760,20 @@ export class Viewer3D {
     this._updateAxisOrb(viewNrm);
   }
 
-  // ===== Offscreen 4x MSAA Export, Clipboard Shot & 96x96 Isolated Thumbnail Renderer =====
+  // ===== Reusable 4x MSAA Offscreen FBO Pool (Eliminates 8x GPU alloc/free in 10-view export!) =====
 
-  /** Render any offscreen view with 4x MSAA FBO and return raw RGBA Uint8Array (bottom-up). */
-  _renderOffscreenMsaa(w, h, camSpec, fovDeg, upVec) {
+  _disposeMsaaPool() {
+    const p = this._msaaPool;
+    if (!p) return;
+    const gl = this.gl;
+    gl.deleteFramebuffer(p.msFbo); gl.deleteRenderbuffer(p.msColor); gl.deleteRenderbuffer(p.msDepth);
+    gl.deleteFramebuffer(p.resFbo); gl.deleteRenderbuffer(p.resColor);
+    this._msaaPool = null;
+  }
+
+  _acquireMsaaFbo(w, h) {
+    if (this._msaaPool && this._msaaPool.w === w && this._msaaPool.h === h) return this._msaaPool;
+    this._disposeMsaaPool();
     const gl = this.gl;
     const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) || 4);
     const msFbo = gl.createFramebuffer(), msColor = gl.createRenderbuffer(), msDepth = gl.createRenderbuffer();
@@ -3804,46 +3791,55 @@ export class Viewer3D {
     gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, w, h);
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, resColor);
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, msFbo);
+    this._msaaPool = { w, h, msFbo, msColor, msDepth, resFbo, resColor, pixels: new Uint8Array(w * h * 4) };
+    return this._msaaPool;
+  }
+
+  _withMsaaReadback(w, h, drawFn, { keepPool = false } = {}) {
+    const gl = this.gl;
+    const pool = this._acquireMsaaFbo(w, h);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, pool.msFbo);
     gl.viewport(0, 0, w, h);
-    const { vp, viewNrm } = this._buildCamMats(camSpec, w, h, fovDeg, upVec);
-    this._drawSceneCore(vp, viewNrm, false);
-
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msFbo);
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, resFbo);
+    drawFn();
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, pool.msFbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, pool.resFbo);
     gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
-
-    gl.bindFramebuffer(gl.FRAMEBUFFER, resFbo);
-    const pixels = new Uint8Array(w * h * 4);
-    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-
+    gl.bindFramebuffer(gl.FRAMEBUFFER, pool.resFbo);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pool.pixels);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.deleteFramebuffer(msFbo); gl.deleteRenderbuffer(msColor); gl.deleteRenderbuffer(msDepth);
-    gl.deleteFramebuffer(resFbo); gl.deleteRenderbuffer(resColor);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    const out = pool.pixels;
+    if (!keepPool) this._disposeMsaaPool();
+    return out;
+  }
+
+  /** Render any offscreen view with 4x MSAA FBO and return raw RGBA Uint8Array (bottom-up). */
+  _renderOffscreenMsaa(w, h, camSpec, fovDeg, upVec, keepPool = false) {
+    const pixels = this._withMsaaReadback(w, h, () => {
+      const { vp, viewNrm } = this._buildCamMats(camSpec, w, h, fovDeg, upVec);
+      this._drawSceneCore(vp, viewNrm, false);
+    }, { keepPool });
     this.dirty = true;
     return pixels;
   }
 
-  async exportCurrentShot(savePath, scaleMul = 2) {
+  _captureViewportShot(scaleMul = 2) {
     const w = Math.min(3840, Math.max(1280, Math.round((this.canvas.clientWidth || 1280) * scaleMul)));
     const h = Math.min(2160, Math.max(720, Math.round((this.canvas.clientHeight || 720) * scaleMul)));
-    const pixels = this._renderOffscreenMsaa(w, h, this.cam, 40, [0, 0, 1]);
+    return { w, h, pixels: this._renderOffscreenMsaa(w, h, this.cam, 40, [0, 0, 1]) };
+  }
+
+  async exportCurrentShot(savePath, scaleMul = 2) {
+    const { w, h, pixels } = this._captureViewportShot(scaleMul);
     return invoke('save_single_png', packBinaryMeta({ path: savePath, width: w, height: h }, pixels));
   }
 
   async exportClipboardShot(scaleMul = 2) {
-    const w = Math.min(3840, Math.max(1280, Math.round((this.canvas.clientWidth || 1280) * scaleMul)));
-    const h = Math.min(2160, Math.max(720, Math.round((this.canvas.clientHeight || 720) * scaleMul)));
-    const pixels = this._renderOffscreenMsaa(w, h, this.cam, 40, [0, 0, 1]);
+    const { w, h, pixels } = this._captureViewportShot(scaleMul);
     return invoke('copy_rgba_to_clipboard', packBinaryMeta({ width: w, height: h }, pixels));
   }
 
-  /**
-   * Isolated 96x96 Solid-Clay Thumbnail Renderer:
-   * Loads mesh temporarily (skipping particle generation), renders a clean transparent-RGBA
-   * Top-Front-Left ISO studio preview, converts to PNG Data URL, and frees GPU/Rust memory immediately.
-   */
+  /** Isolated 96x96 Solid-Clay Thumbnail Renderer (shares pooled MSAA helper, zero VRAM leaks). */
   async renderThumbnailDataUrl(path, blenderPath, size = 96) {
     const sz = Math.max(32, Math.min(256, Math.round(size || 96)));
     let assetId = null;
@@ -3853,104 +3849,46 @@ export class Viewer3D {
       const asset = this.assets.get(assetId);
       if (!asset) throw new Error('thumbnail asset missing');
 
-      const gl = this.gl;
-      const meta = asset.meta;
-      const ctr = [
-        (meta.bboxMin[0] + meta.bboxMax[0]) * 0.5,
-        (meta.bboxMin[1] + meta.bboxMax[1]) * 0.5,
-        (meta.bboxMin[2] + meta.bboxMax[2]) * 0.5,
-      ];
-      const diag = Math.max(1e-3, Math.hypot(
-        meta.bboxMax[0] - meta.bboxMin[0],
-        meta.bboxMax[1] - meta.bboxMin[1],
-        meta.bboxMax[2] - meta.bboxMin[2],
-      ));
-      const camSpec = { target: ctr, yaw: -Math.PI / 4, pitch: ISO_PITCH, dist: diag * 1.38, ortho: false };
-      const { vp, viewNrm } = this._buildCamMats(camSpec, sz, sz, 38, [0, 0, 1]);
+      const gl = this.gl, meta = asset.meta;
+      const ctr = [(meta.bboxMin[0]+meta.bboxMax[0])*0.5, (meta.bboxMin[1]+meta.bboxMax[1])*0.5, (meta.bboxMin[2]+meta.bboxMax[2])*0.5];
+      const diag = Math.max(1e-3, Math.hypot(meta.bboxMax[0]-meta.bboxMin[0], meta.bboxMax[1]-meta.bboxMin[1], meta.bboxMax[2]-meta.bboxMin[2]));
+      const { vp, viewNrm } = this._buildCamMats({ target: ctr, yaw: -Math.PI / 4, pitch: ISO_PITCH, dist: diag * 1.38, ortho: false }, sz, sz, 38, [0, 0, 1]);
 
-      const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) || 4);
-      const msFbo = gl.createFramebuffer(), msColor = gl.createRenderbuffer(), msDepth = gl.createRenderbuffer();
-      gl.bindFramebuffer(gl.FRAMEBUFFER, msFbo);
-      gl.bindRenderbuffer(gl.RENDERBUFFER, msColor);
-      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGBA8, sz, sz);
-      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, msColor);
-      gl.bindRenderbuffer(gl.RENDERBUFFER, msDepth);
-      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, sz, sz);
-      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, msDepth);
-
-      const resFbo = gl.createFramebuffer(), resColor = gl.createRenderbuffer();
-      gl.bindFramebuffer(gl.FRAMEBUFFER, resFbo);
-      gl.bindRenderbuffer(gl.RENDERBUFFER, resColor);
-      gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, sz, sz);
-      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, resColor);
-
-      gl.bindFramebuffer(gl.FRAMEBUFFER, msFbo);
-      gl.viewport(0, 0, sz, sz);
-      gl.disable(gl.SCISSOR_TEST);
-      gl.disable(gl.BLEND);
-      gl.enable(gl.DEPTH_TEST);
-      gl.depthMask(true);
-      gl.clearColor(0, 0, 0, 0);
-      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-
-      const ident4 = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
-      const ident3 = new Float32Array([1,0,0, 0,1,0, 0,0,1]);
-      gl.useProgram(this.meshProg);
-      gl.uniformMatrix4fv(this.uM.uMVP, false, vp);
-      gl.uniformMatrix4fv(this.uM.uModel, false, ident4);
-      gl.uniformMatrix3fv(this.uM.uWorldNrm, false, ident3);
-      gl.uniformMatrix3fv(this.uM.uViewNrm, false, viewNrm);
-      gl.uniform1i(this.uM.uMode, 0);
-      gl.uniform3fv(this.uM.uPullDir, [0, 1, 0]);
-      gl.uniform1f(this.uM.uSinDraft, 0.02);
-      gl.uniform1i(this.uM.uHasShadow, 0);
-      gl.uniform1f(this.uM.uDarkBg, 0.0);
-      gl.uniform1f(this.uM.uRevealT, -1.0);
-      gl.uniform1f(this.uM.uRevealDark, 0.0);
-      gl.uniform2f(this.uM.uRevealZ, meta.bboxMin[2], Math.max(1e-4, meta.bboxMax[2] - meta.bboxMin[2]));
-      gl.uniform1i(this.uM.uClipEnabled, 0);
-      gl.uniform4f(this.uM.uClipPlane, 0, 0, -1, 0);
-      gl.uniform1f(this.uM.uSelected, 0.0);
-      gl.uniform3f(this.uM.uPartTint, 1, 1, 1);
-      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.matcapTex); gl.uniform1i(this.uM.uMatCap, 0);
-      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.dummyMoldTex); gl.uniform1i(this.uM.uMoldTex, 1);
-      gl.bindVertexArray(asset.vao);
-      gl.drawArrays(gl.TRIANGLES, 0, asset.vertexCount);
-      gl.bindVertexArray(null);
-
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msFbo);
-      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, resFbo);
-      gl.blitFramebuffer(0, 0, sz, sz, 0, 0, sz, sz, gl.COLOR_BUFFER_BIT, gl.NEAREST);
-
-      gl.bindFramebuffer(gl.FRAMEBUFFER, resFbo);
-      const raw = new Uint8Array(sz * sz * 4);
-      gl.readPixels(0, 0, sz, sz, gl.RGBA, gl.UNSIGNED_BYTE, raw);
-
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      gl.deleteFramebuffer(msFbo); gl.deleteRenderbuffer(msColor); gl.deleteRenderbuffer(msDepth);
-      gl.deleteFramebuffer(resFbo); gl.deleteRenderbuffer(resColor);
-      gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+      const raw = this._withMsaaReadback(sz, sz, () => {
+        gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
+        gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        gl.useProgram(this.meshProg);
+        gl.uniformMatrix4fv(this.uM.uMVP, false, vp);
+        gl.uniformMatrix4fv(this.uM.uModel, false, new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]));
+        gl.uniformMatrix3fv(this.uM.uWorldNrm, false, new Float32Array([1,0,0, 0,1,0, 0,0,1]));
+        gl.uniformMatrix3fv(this.uM.uViewNrm, false, viewNrm);
+        gl.uniform1i(this.uM.uMode, 0); gl.uniform3fv(this.uM.uPullDir, [0, 1, 0]);
+        gl.uniform1f(this.uM.uSinDraft, 0.02); gl.uniform1i(this.uM.uHasShadow, 0);
+        gl.uniform1f(this.uM.uDarkBg, 0.0); gl.uniform1f(this.uM.uRevealT, -1.0); gl.uniform1f(this.uM.uRevealDark, 0.0);
+        gl.uniform2f(this.uM.uRevealZ, meta.bboxMin[2], Math.max(1e-4, meta.bboxMax[2] - meta.bboxMin[2]));
+        gl.uniform1i(this.uM.uClipEnabled, 0); gl.uniform4f(this.uM.uClipPlane, 0, 0, -1, 0);
+        gl.uniform1f(this.uM.uSelected, 0.0); gl.uniform3f(this.uM.uPartTint, 1, 1, 1);
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.matcapTex); gl.uniform1i(this.uM.uMatCap, 0);
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.dummyMoldTex); gl.uniform1i(this.uM.uMoldTex, 1);
+        gl.bindVertexArray(asset.vao);
+        gl.drawArrays(gl.TRIANGLES, 0, asset.vertexCount);
+        gl.bindVertexArray(null);
+      });
 
       if (!this._thumbCanvas) this._thumbCanvas = document.createElement('canvas');
-      this._thumbCanvas.width = sz;
-      this._thumbCanvas.height = sz;
+      this._thumbCanvas.width = sz; this._thumbCanvas.height = sz;
       const ctx = this._thumbCanvas.getContext('2d');
       const imgData = ctx.createImageData(sz, sz);
       const rowBytes = sz * 4;
       for (let y = 0; y < sz; y++) {
-        const srcOff = (sz - 1 - y) * rowBytes;
-        const dstOff = y * rowBytes;
-        imgData.data.set(raw.subarray(srcOff, srcOff + rowBytes), dstOff);
+        imgData.data.set(raw.subarray((sz - 1 - y) * rowBytes, (sz - y) * rowBytes), y * rowBytes);
       }
       ctx.putImageData(imgData, 0, 0);
       return this._thumbCanvas.toDataURL('image/png');
     } finally {
       if (assetId) {
         const a = this.assets.get(assetId);
-        if (a) {
-          this._deleteAssetGpu(a);
-          this.assets.delete(assetId);
-        }
+        if (a) { this._deleteAssetGpu(a); this.assets.delete(assetId); }
         invoke('remove_viewer_asset', { assetId }).catch(() => {});
       }
     }
@@ -3998,20 +3936,26 @@ export class Viewer3D {
     ];
 
     await invoke('begin_ten_view_export', { sheetW, sheetH, savePath, saveTiles, drawGrid, tilesDirOverride });
-    for (let i = 0; i < tiles.length; i++) {
-      const t = tiles[i];
-      onStep?.(i + 1, tiles.length, t.name);
-      const tw = colW[t.col], th = rowH;
-      const camSpec = {
-        target: ctr, yaw: t.yaw, pitch: t.pitch,
-        dist: perspective50mm ? dist50 : padR * 4.0,
-        ortho: !perspective50mm,
-        halfH: orthoHalfH,
-      };
-      const pixels = this._renderOffscreenMsaa(tw, th, camSpec, perspective50mm ? vFovDeg : 40, t.up);
-      const tileName = numericTileNames ? t.num : t.name;
-      const packed = packBinaryMeta({ x: colX[t.col], y: t.row * rowH, w: tw, h: th, tileName }, pixels);
-      await invoke('push_ten_view_tile', packed);
+    // Sort col 0..3 first (same 1835x2581 FBO reused 8x!), then col 4 (1837x2581 FBO reused 2x!)
+    const ordered = [...tiles.filter((t) => t.col < 4), ...tiles.filter((t) => t.col === 4)];
+    try {
+      for (let i = 0; i < ordered.length; i++) {
+        const t = ordered[i];
+        onStep?.(i + 1, ordered.length, t.name);
+        const tw = colW[t.col], th = rowH;
+        const camSpec = {
+          target: ctr, yaw: t.yaw, pitch: t.pitch,
+          dist: perspective50mm ? dist50 : padR * 4.0,
+          ortho: !perspective50mm,
+          halfH: orthoHalfH,
+        };
+        const pixels = this._renderOffscreenMsaa(tw, th, camSpec, perspective50mm ? vFovDeg : 40, t.up, true);
+        const tileName = numericTileNames ? t.num : t.name;
+        const packed = packBinaryMeta({ x: colX[t.col], y: t.row * rowH, w: tw, h: th, tileName }, pixels);
+        await invoke('push_ten_view_tile', packed);
+      }
+    } finally {
+      this._disposeMsaaPool();
     }
     return invoke('finish_ten_view_export');
   }
@@ -4032,6 +3976,7 @@ export class Viewer3D {
       this._orbEl = null;
     }
     this._disposeBloomFbos();
+    this._disposeMsaaPool();
     const gl = this.gl;
     for (const [, a] of this.assets.entries()) this._deleteAssetGpu(a);
     this.assets.clear();

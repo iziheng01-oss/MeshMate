@@ -522,23 +522,27 @@
         <button id="v-clip-close" class="v-clip-x" data-i18n-title="v.clipCloseTitle" title="关闭剖切">×</button>
       </div>
 
-      <!-- Minimal 1-Row Floating MoldCheck Strip -->
+      <!-- 2-Row Floating MoldCheck Strip -->
       <div id="v-mold-bar" class="v-mold-bar hidden">
-        <span class="v-mold-lbl" data-i18n="mold.axis">出模轴</span>
-        <div class="v-axis-row">
-          <button class="v-axis-btn" data-axis="1,0,0">+X</button>
-          <button class="v-axis-btn" data-axis="-1,0,0">-X</button>
-          <button class="v-axis-btn active" data-axis="0,1,0">+Y</button>
-          <button class="v-axis-btn" data-axis="0,-1,0">-Y</button>
-          <button class="v-axis-btn" data-axis="0,0,1">+Z</button>
-          <button class="v-axis-btn" data-axis="0,0,-1">-Z</button>
-          <button id="v-mold-cam-dir" class="v-axis-btn" data-i18n="mold.camDir">当前视角</button>
+        <div class="v-mold-row">
+          <span class="v-mold-lbl" data-i18n="mold.axis">出模轴</span>
+          <div class="v-axis-row">
+            <button class="v-axis-btn" data-axis="1,0,0">+X</button>
+            <button class="v-axis-btn" data-axis="-1,0,0">-X</button>
+            <button class="v-axis-btn active" data-axis="0,1,0">+Y</button>
+            <button class="v-axis-btn" data-axis="0,-1,0">-Y</button>
+            <button class="v-axis-btn" data-axis="0,0,1">+Z</button>
+            <button class="v-axis-btn" data-axis="0,0,-1">-Z</button>
+            <button id="v-mold-cam-dir" class="v-axis-btn" data-i18n="mold.camDir">当前视角</button>
+          </div>
         </div>
-        <span class="v-sep"></span>
-        <label class="v-mold-ang"><span data-i18n="mold.draft">拔模</span> <input id="v-mold-deg" type="number" min="0" max="45" step="0.5" value="1.5" />°</label>
-        <label class="v-mold-chk"><input id="v-mold-shadow" type="checkbox" /><span data-i18n="mold.shadow">真倒扣</span></label>
-        <label class="v-mold-chk"><input id="v-mold-wire" type="checkbox" /><span data-i18n="mold.wire">线框</span></label>
-        <span id="v-mold-stats" class="v-mold-stats"></span>
+        <div class="v-mold-row">
+          <label class="v-mold-ang"><span data-i18n="mold.draft">拔模</span> <input id="v-mold-deg" type="number" min="0" max="45" step="0.5" value="1.5" />°</label>
+          <span class="v-sep"></span>
+          <label class="v-mold-chk"><input id="v-mold-shadow" type="checkbox" /><span data-i18n="mold.shadow">真倒扣</span></label>
+          <label class="v-mold-chk"><input id="v-mold-wire" type="checkbox" /><span data-i18n="mold.wire">线框</span></label>
+          <span id="v-mold-stats" class="v-mold-stats"></span>
+        </div>
       </div>
 
       <!-- Left Unified Resizable Floating Glass Panel: Layers/Collections (Top) + N-Panel Transform (Bottom) -->

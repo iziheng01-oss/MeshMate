@@ -552,7 +552,7 @@ button:disabled { opacity: 0.4; cursor: default; transform: none !important; }
 .mc-ball:hover { transform: scale(1.12); }
 .mc-ball.active { border-color: var(--md-primary); box-shadow: 0 0 0 2px var(--md-primary-container); }
 
-/* Floating Clip Plane Bar & MoldCheck Bar */
+/* Floating Clip Plane Bar & 2-Row MoldCheck Bar */
 .v-clip-bar, .v-mold-bar {
   position: absolute; top: 56px; left: 50%; transform: translateX(-50%); z-index: 14;
   display: flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px;
@@ -560,7 +560,9 @@ button:disabled { opacity: 0.4; cursor: default; transform: none !important; }
   box-shadow: var(--md-glass-rim), var(--md-shadow-md); white-space: nowrap;
   animation: popIn .2s var(--ease-spring);
 }
-.v-clip-bar.stacked { top: 96px; }
+.v-mold-bar { flex-direction: column; align-items: center; gap: 5px; padding: 7px 14px; border-radius: 16px; }
+.v-mold-row { display: flex; align-items: center; justify-content: center; gap: 7px; flex-wrap: nowrap; }
+.v-clip-bar.stacked { top: 126px; }
 .v-clip-slider { width: 148px; accent-color: var(--md-primary); cursor: pointer; }
 .v-clip-val { font: 600 11px var(--mono); color: var(--md-on-surf-var); min-width: 32px; text-align: right; }
 .v-clip-x { border: none; background: transparent; color: var(--md-muted); font-size: 16px; line-height: 1; cursor: pointer; padding: 2px 5px; border-radius: 999px; }
@@ -706,7 +708,7 @@ button:disabled { opacity: 0.4; cursor: default; transform: none !important; }
 }
 
 .mm-toast {
-  position: fixed; top: 56px; left: 50%; z-index: 450;
+  position: fixed; bottom: 22px; left: 50%; z-index: 450;
   pointer-events: none;
   display: inline-flex; align-items: center; gap: 8px;
   padding: 7px 14px; border-radius: 999px;
@@ -714,7 +716,7 @@ button:disabled { opacity: 0.4; cursor: default; transform: none !important; }
   backdrop-filter: blur(22px) saturate(180%);
   box-shadow: var(--md-glass-rim), 0 12px 32px rgba(15, 23, 42, 0.22);
   font: 600 12px var(--font-ui);
-  transform: translate3d(-50%, -14px, 0) scale(0.92);
+  transform: translate3d(-50%, 14px, 0) scale(0.92);
   opacity: 0;
   transition: transform .32s var(--ease-spring), opacity .22s var(--ease-std);
 }

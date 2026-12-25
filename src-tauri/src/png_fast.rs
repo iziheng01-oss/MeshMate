@@ -70,16 +70,14 @@ fn compress_deflate_band(raw: &[u8], is_last: bool) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Multi-threaded RFC-1950 parallel Zlib + Sub-filter 32-bit RGBA PNG encoder.
-/// Compresses 9177x5162 (47.4 MP) sheets across all CPU cores in ~120-250 ms!
-pub fn write_rgba_png(path: &Path, width: u32, height: u32, rgba: &[u8], flip_y: bool) -> Result<u64, String> {
+/// Multi-threaded RFC-1950 parallel Zlib + Sub-filter 32-bit RGBA PNG encoder (in-memory).
+/// Compresses 9177x5162 (47.4 MP) sheets or 4K clipboard shots across all CPU cores in ~20-250 ms!
+pub fn encode_rgba_png_bytes(width: u32, height: u32, rgba: &[u8], flip_y: bool) -> Result<Vec<u8>, String> {
     let (w, h) = (width as usize, height as usize);
-    let row_bytes = w * 4;
-    if w == 0 || h == 0 || rgba.len() < row_bytes * h {
+    let row_bytes = w.checked_mul(4).ok_or("图像宽度溢出")?;
+    let total_bytes = row_bytes.checked_mul(h).ok_or("图像尺寸溢出")?;
+    if w == 0 || h == 0 || rgba.len() < total_bytes {
         return Err("RGBA 像素缓冲尺寸无效".into());
-    }
-    if let Some(p) = path.parent() {
-        fs::create_dir_all(p).map_err(|e| format!("无法创建导出目录: {e}"))?;
     }
 
     let n_threads = if w * h >= 262_144 {
@@ -134,23 +132,34 @@ pub fn write_rgba_png(path: &Path, width: u32, height: u32, rgba: &[u8], flip_y:
     let adler_u32 = (((acc_adler.1 % ADLER_MOD) << 16) | (acc_adler.0 % ADLER_MOD)) as u32;
     zlib_stream.extend_from_slice(&adler_u32.to_be_bytes());
 
+    let mut png = Vec::with_capacity(64 + zlib_stream.len());
+    png.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
+    let mut ihdr = [0u8; 13];
+    ihdr[0..4].copy_from_slice(&width.to_be_bytes());
+    ihdr[4..8].copy_from_slice(&height.to_be_bytes());
+    ihdr[8] = 8; // 8-bit
+    ihdr[9] = 6; // RGBA
+    write_chunk(&mut png, b"IHDR", &ihdr)?;
+    write_chunk(&mut png, b"IDAT", &zlib_stream)?;
+    write_chunk(&mut png, b"IEND", &[])?;
+    Ok(png)
+}
+
+/// Write RGBA pixels atomically to disk as a multi-threaded compressed 32-bit PNG.
+pub fn write_rgba_png(path: &Path, width: u32, height: u32, rgba: &[u8], flip_y: bool) -> Result<u64, String> {
+    if let Some(p) = path.parent() {
+        fs::create_dir_all(p).map_err(|e| format!("无法创建导出目录: {e}"))?;
+    }
+    let png = encode_rgba_png_bytes(width, height, rgba, flip_y)?;
     let tmp = path.with_extension("png.meshlite_tmp");
     {
         let mut bw = BufWriter::with_capacity(1 << 20, File::create(&tmp).map_err(|e| e.to_string())?);
-        bw.write_all(&[137, 80, 78, 71, 13, 10, 26, 10]).map_err(|e| e.to_string())?;
-        let mut ihdr = [0u8; 13];
-        ihdr[0..4].copy_from_slice(&width.to_be_bytes());
-        ihdr[4..8].copy_from_slice(&height.to_be_bytes());
-        ihdr[8] = 8; // 8-bit
-        ihdr[9] = 6; // RGBA
-        write_chunk(&mut bw, b"IHDR", &ihdr)?;
-        write_chunk(&mut bw, b"IDAT", &zlib_stream)?;
-        write_chunk(&mut bw, b"IEND", &[])?;
+        bw.write_all(&png).map_err(|e| e.to_string())?;
         bw.flush().map_err(|e| e.to_string())?;
     }
     let _ = fs::remove_file(path);
     fs::rename(&tmp, path).map_err(|e| { let _ = fs::remove_file(&tmp); format!("写入 PNG 失败: {e}") })?;
-    Ok(fs::metadata(path).map(|m| m.len()).unwrap_or(0))
+    Ok(png.len() as u64)
 }
 
 pub struct TenViewSession {

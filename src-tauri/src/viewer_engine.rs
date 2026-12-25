@@ -91,12 +91,12 @@ impl FlatBvh {
         }
         let mut nodes = Vec::with_capacity(n.min(1 << 20));
         nodes.push(BvhNode { min: [0.0; 3], max: [0.0; 3], left_or_first: 0, count: n as u32 });
-        Self::subdivide(0, &mut nodes, &mut tri_indices, &centroids, &tri_min, &tri_max);
+        Self::subdivide(0, 0, &mut nodes, &mut tri_indices, &centroids, &tri_min, &tri_max);
         Self { nodes, tri_indices }
     }
 
     fn subdivide(
-        idx: usize, nodes: &mut Vec<BvhNode>, indices: &mut [u32],
+        idx: usize, depth: u8, nodes: &mut Vec<BvhNode>, indices: &mut [u32],
         centroids: &[[f32; 3]], tmin: &[[f32; 3]], tmax: &[[f32; 3]],
     ) {
         let first = nodes[idx].left_or_first as usize;
@@ -114,7 +114,8 @@ impl FlatBvh {
         }
         nodes[idx].min = bmin;
         nodes[idx].max = bmax;
-        if count <= 6 { return; }
+        // Depth cap 56 guarantees traversal stack (size 64) can NEVER overflow or drop subtrees.
+        if count <= 6 || depth >= 56 { return; }
 
         let ext = [cmax[0]-cmin[0], cmax[1]-cmin[1], cmax[2]-cmin[2]];
         let axis = if ext[0] >= ext[1] && ext[0] >= ext[2] { 0 } else if ext[1] >= ext[2] { 1 } else { 2 };
@@ -130,8 +131,8 @@ impl FlatBvh {
         nodes[idx].left_or_first = left_idx as u32;
         nodes[idx].count = 0;
 
-        Self::subdivide(left_idx, nodes, indices, centroids, tmin, tmax);
-        Self::subdivide(left_idx + 1, nodes, indices, centroids, tmin, tmax);
+        Self::subdivide(left_idx, depth + 1, nodes, indices, centroids, tmin, tmax);
+        Self::subdivide(left_idx + 1, depth + 1, nodes, indices, centroids, tmin, tmax);
     }
 
     #[inline]
@@ -253,39 +254,46 @@ impl FlatBvh {
 }
 
 impl ViewerMesh {
-    pub fn from_raw_positions(pos: Vec<[f32; 3]>, format: String, name: String, file_bytes: u64) -> Result<Self, String> {
+    pub fn from_raw_positions(raw_pos: Vec<[f32; 3]>, format: String, name: String, file_bytes: u64) -> Result<Self, String> {
+        // Finite Geometry Invariant: filter out any triangle with NaN/Inf vertices so bbox & BVH are always finite.
+        let mut pos = Vec::with_capacity(raw_pos.len());
+        for ch in raw_pos.chunks_exact(3) {
+            if ch.iter().all(|p| p[0].is_finite() && p[1].is_finite() && p[2].is_finite()) {
+                pos.push(ch[0]); pos.push(ch[1]); pos.push(ch[2]);
+            }
+        }
         let tri_count = pos.len() / 3;
         if tri_count == 0 { return Err("模型不包含有效三角面".into()); }
         let (mut bmin, mut bmax) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
-        for p in &pos {
-            for k in 0..3 {
-                if p[k] < bmin[k] { bmin[k] = p[k]; }
-                if p[k] > bmax[k] { bmax[k] = p[k]; }
-            }
-        }
-        // Compute smooth vertex normals with 42° crease preservation (organic smooth + CAD crisp!)
+        // Single-pass smooth vertex normal accumulation (1 hash lookup per corner + 1 sqrt per unique vertex!)
         let mut face_nrm = Vec::with_capacity(tri_count);
-        let mut vmap: HashMap<(i64, i64, i64), [f32; 3], BuildHasherDefault<FxH>> =
+        let mut vmap: HashMap<(i64, i64, i64), u32, BuildHasherDefault<FxH>> =
             HashMap::with_capacity_and_hasher(tri_count / 2 + 16, Default::default());
+        let mut vsums: Vec<[f32; 3]> = Vec::with_capacity(tri_count / 2 + 16);
+        let mut corner_vid: Vec<u32> = Vec::with_capacity(pos.len());
         for i in 0..tri_count {
             let (a, b, c) = (pos[i*3], pos[i*3+1], pos[i*3+2]);
             let cr = cross(sub(b, a), sub(c, a));
-            let fn_ = norm(cr);
-            face_nrm.push(fn_);
+            face_nrm.push(norm(cr));
             for p in [a, b, c] {
+                for k in 0..3 {
+                    if p[k] < bmin[k] { bmin[k] = p[k]; }
+                    if p[k] > bmax[k] { bmax[k] = p[k]; }
+                }
                 let key = ((p[0] as f64 * 1e5).round() as i64, (p[1] as f64 * 1e5).round() as i64, (p[2] as f64 * 1e5).round() as i64);
-                let acc = vmap.entry(key).or_insert([0.0; 3]);
+                let vid = *vmap.entry(key).or_insert_with(|| { let id = vsums.len() as u32; vsums.push([0.0; 3]); id });
+                let acc = &mut vsums[vid as usize];
                 acc[0] += cr[0]; acc[1] += cr[1]; acc[2] += cr[2];
+                corner_vid.push(vid);
             }
         }
+        for v in &mut vsums { *v = norm(*v); }
         let cos_crease: f32 = 42.0_f32.to_radians().cos();
         let mut nrm = Vec::with_capacity(pos.len());
         for i in 0..tri_count {
             let fn_ = face_nrm[i];
             for k in 0..3 {
-                let p = pos[i*3 + k];
-                let key = ((p[0] as f64 * 1e5).round() as i64, (p[1] as f64 * 1e5).round() as i64, (p[2] as f64 * 1e5).round() as i64);
-                let vn = vmap.get(&key).map(|&v| norm(v)).unwrap_or(fn_);
+                let vn = vsums[corner_vid[i*3 + k] as usize];
                 nrm.push(if dot(vn, fn_) >= cos_crease { vn } else { fn_ });
             }
         }
@@ -307,17 +315,20 @@ impl ViewerMesh {
             "loadMs": (load_ms * 10.0).round() / 10.0,
         }).to_string();
         let meta_bytes = meta.as_bytes();
-        let header_len = 4 + meta_bytes.len();
-        let aligned = (header_len + 3) & !3;
-        let float_bytes = self.pos.len() * 6 * 4;
-        let mut out = Vec::with_capacity(aligned + float_bytes);
+        let aligned = (4 + meta_bytes.len() + 3) & !3;
+        let mut out = Vec::with_capacity(aligned + self.pos.len() * 24);
         out.extend_from_slice(&(meta_bytes.len() as u32).to_le_bytes());
         out.extend_from_slice(meta_bytes);
         out.resize(aligned, 0);
+        let mut rec = [0u8; 24];
         for (p, n) in self.pos.iter().zip(self.nrm.iter()) {
-            for v in [p[0], p[1], p[2], n[0], n[1], n[2]] {
-                out.extend_from_slice(&v.to_le_bytes());
-            }
+            rec[0..4].copy_from_slice(&p[0].to_le_bytes());
+            rec[4..8].copy_from_slice(&p[1].to_le_bytes());
+            rec[8..12].copy_from_slice(&p[2].to_le_bytes());
+            rec[12..16].copy_from_slice(&n[0].to_le_bytes());
+            rec[16..20].copy_from_slice(&n[1].to_le_bytes());
+            rec[20..24].copy_from_slice(&n[2].to_le_bytes());
+            out.extend_from_slice(&rec);
         }
         out
     }
@@ -510,13 +521,21 @@ pub fn parse_glb_bytes(bytes: &[u8]) -> Result<Vec<[f32; 3]>, String> {
                 for c in ch { if let Some(ci) = c.as_u64() { child_set.insert(ci as usize); } }
             }
         }
-        let mut stack: Vec<(usize, [f32; 16])> = (0..nodes.len()).filter(|i| !child_set.contains(i)).map(|i| (i, id_mat)).collect();
-        while let Some((ni, pm)) = stack.pop() {
+        let mut stack: Vec<(usize, [f32; 16], u16)> = (0..nodes.len()).filter(|i| !child_set.contains(i)).map(|i| (i, id_mat, 0)).collect();
+        let mut visited_count = 0usize;
+        let visit_cap = nodes.len().saturating_mul(8).max(64);
+        while let Some((ni, pm, depth)) = stack.pop() {
+            if ni >= nodes.len() || depth > 128 || visited_count >= visit_cap { continue; }
+            visited_count += 1;
             let nd = &nodes[ni];
             let wm = mat4_mul(pm, node_local_mat(nd));
             if let Some(mi) = nd.get("mesh").and_then(|v| v.as_u64()) { mesh_mats.push((mi as usize, wm)); }
             if let Some(ch) = nd.get("children").and_then(|v| v.as_array()) {
-                for c in ch { if let Some(ci) = c.as_u64() { stack.push((ci as usize, wm)); } }
+                for c in ch {
+                    if let Some(ci) = c.as_u64() {
+                        if (ci as usize) < nodes.len() { stack.push((ci as usize, wm, depth + 1)); }
+                    }
+                }
             }
         }
     } else {
@@ -577,29 +596,33 @@ fn read_zip_entries(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
         .find(|&i| &bytes[i..i+4] == b"PK\x05\x06") else { return out };
     let cd_size = u32::from_le_bytes(bytes[eocd_pos+12..eocd_pos+16].try_into().unwrap()) as usize;
     let cd_off = u32::from_le_bytes(bytes[eocd_pos+16..eocd_pos+20].try_into().unwrap()) as usize;
+    let cd_end = cd_off.saturating_add(cd_size).min(bytes.len());
     let mut p = cd_off;
-    while p + 46 <= (cd_off + cd_size).min(bytes.len()) && &bytes[p..p+4] == b"PK\x01\x02" {
+    while p.saturating_add(46) <= cd_end && &bytes[p..p+4] == b"PK\x01\x02" {
         let method = u16::from_le_bytes(bytes[p+10..p+12].try_into().unwrap());
         let comp_sz = u32::from_le_bytes(bytes[p+20..p+24].try_into().unwrap()) as usize;
         let name_len = u16::from_le_bytes(bytes[p+28..p+30].try_into().unwrap()) as usize;
         let extra_len = u16::from_le_bytes(bytes[p+30..p+32].try_into().unwrap()) as usize;
         let cmt_len = u16::from_le_bytes(bytes[p+32..p+34].try_into().unwrap()) as usize;
         let lfh_off = u32::from_le_bytes(bytes[p+42..p+46].try_into().unwrap()) as usize;
-        let name = String::from_utf8_lossy(&bytes[p+46 .. (p+46+name_len).min(bytes.len())]).to_string();
-        if name.to_ascii_lowercase().ends_with(".model") && lfh_off + 30 <= bytes.len() && &bytes[lfh_off..lfh_off+4] == b"PK\x03\x04" {
+        let name = String::from_utf8_lossy(&bytes[p+46 .. p.saturating_add(46 + name_len).min(bytes.len())]).to_string();
+        if name.to_ascii_lowercase().ends_with(".model") && lfh_off.saturating_add(30) <= bytes.len() && &bytes[lfh_off..lfh_off+4] == b"PK\x03\x04" {
             let l_n = u16::from_le_bytes(bytes[lfh_off+26..lfh_off+28].try_into().unwrap()) as usize;
             let l_e = u16::from_le_bytes(bytes[lfh_off+28..lfh_off+30].try_into().unwrap()) as usize;
-            let d_off = lfh_off + 30 + l_n + l_e;
-            if d_off + comp_sz <= bytes.len() {
-                let raw = &bytes[d_off..d_off+comp_sz];
-                if method == 0 { out.push((name, raw.to_vec())); }
-                else if method == 8 {
-                    let mut dec = Vec::new();
-                    if DeflateDecoder::new(raw).read_to_end(&mut dec).is_ok() { out.push((name, dec)); }
+            let d_off = lfh_off.saturating_add(30).saturating_add(l_n).saturating_add(l_e);
+            if let Some(d_end) = d_off.checked_add(comp_sz) {
+                if d_end <= bytes.len() {
+                    let raw = &bytes[d_off..d_end];
+                    if method == 0 { out.push((name, raw.to_vec())); }
+                    else if method == 8 {
+                        let mut dec = Vec::new();
+                        if DeflateDecoder::new(raw).read_to_end(&mut dec).is_ok() { out.push((name, dec)); }
+                    }
                 }
             }
         }
-        p += 46 + name_len + extra_len + cmt_len;
+        let step = 46usize.saturating_add(name_len).saturating_add(extra_len).saturating_add(cmt_len);
+        p = match p.checked_add(step) { Some(np) => np, None => break };
     }
     out
 }
@@ -691,6 +714,17 @@ else:
     Ok(cached)
 }
 
+fn mesh_to_flat_pos(m: &crate::stl_fast::Mesh) -> Vec<[f32; 3]> {
+    let mut v = Vec::with_capacity(m.tris.len() * 3);
+    for &[a, b, c] in &m.tris {
+        for id in [a, b, c] {
+            let p = m.verts[id as usize];
+            v.push([p[0] as f32, p[1] as f32, p[2] as f32]);
+        }
+    }
+    v
+}
+
 pub fn load_mesh_from_file(path: &Path, blender_cli: Option<&Path>) -> Result<(ViewerMesh, f64), String> {
     let t0 = Instant::now();
     if !path.is_file() { return Err("文件不存在".into()); }
@@ -701,18 +735,8 @@ pub fn load_mesh_from_file(path: &Path, blender_cli: Option<&Path>) -> Result<(V
     let pos: Vec<[f32; 3]> = match ext.as_str() {
         "stl" => {
             let bytes = fs::read(path).map_err(|e| e.to_string())?;
-            if let Some(m) = parse_binary_stl(&bytes) {
-                let mut v = Vec::with_capacity(m.tris.len() * 3);
-                for &[a, b, c] in &m.tris {
-                    for id in [a, b, c] {
-                        let p = m.verts[id as usize];
-                        v.push([p[0] as f32, p[1] as f32, p[2] as f32]);
-                    }
-                }
-                v
-            } else {
-                parse_ascii_stl(&bytes).ok_or("无法解析 STL 文件")?
-            }
+            if let Some(m) = parse_binary_stl(&bytes) { mesh_to_flat_pos(&m) }
+            else { parse_ascii_stl(&bytes).ok_or("无法解析 STL 文件")? }
         }
         "obj" => parse_obj_bytes(&fs::read(path).map_err(|e| e.to_string())?)?,
         "glb" => parse_glb_bytes(&fs::read(path).map_err(|e| e.to_string())?)?,
@@ -722,14 +746,7 @@ pub fn load_mesh_from_file(path: &Path, blender_cli: Option<&Path>) -> Result<(V
             let stl_path = convert_via_blender_to_stl(path, cli)?;
             let bytes = fs::read(&stl_path).map_err(|e| e.to_string())?;
             let m = parse_binary_stl(&bytes).ok_or("Blender 转换后的网格为空")?;
-            let mut v = Vec::with_capacity(m.tris.len() * 3);
-            for &[a, b, c] in &m.tris {
-                for id in [a, b, c] {
-                    let p = m.verts[id as usize];
-                    v.push([p[0] as f32, p[1] as f32, p[2] as f32]);
-                }
-            }
-            v
+            mesh_to_flat_pos(&m)
         }
     };
     let mesh = ViewerMesh::from_raw_positions(pos, ext.to_uppercase(), name, file_bytes)?;
@@ -942,10 +959,8 @@ fn parse_ver_tuple(name: &str) -> (u32, u32, u32) {
     (parts.next().unwrap_or(0), parts.next().unwrap_or(0), parts.next().unwrap_or(0))
 }
 
-/// Find the latest version folder under `%APPDATA%\Blender Foundation\Blender\<ver>\datafiles\studiolights\matcap`.
-pub fn find_user_appdata_matcap_dir() -> Option<PathBuf> {
-    let base = PathBuf::from(std::env::var_os("APPDATA")?).join("Blender Foundation").join("Blender");
-    let mut candidates: Vec<((u32, u32, u32), PathBuf)> = fs::read_dir(&base).ok()?
+fn find_latest_matcap_subdir(base: &Path) -> Option<PathBuf> {
+    let mut dirs: Vec<((u32, u32, u32), PathBuf)> = fs::read_dir(base).ok()?
         .filter_map(Result::ok)
         .filter(|e| e.path().is_dir())
         .filter_map(|e| {
@@ -953,21 +968,18 @@ pub fn find_user_appdata_matcap_dir() -> Option<PathBuf> {
             dir.is_dir().then(|| (parse_ver_tuple(&e.file_name().to_string_lossy()), dir))
         })
         .collect();
-    candidates.sort_by(|a, b| b.0.cmp(&a.0));
-    candidates.into_iter().next().map(|(_, p)| p)
+    dirs.sort_by(|a, b| b.0.cmp(&a.0));
+    dirs.into_iter().next().map(|(_, p)| p)
+}
+
+/// Find the latest version folder under `%APPDATA%\Blender Foundation\Blender\<ver>\datafiles\studiolights\matcap`.
+pub fn find_user_appdata_matcap_dir() -> Option<PathBuf> {
+    let base = PathBuf::from(std::env::var_os("APPDATA")?).join("Blender Foundation").join("Blender");
+    find_latest_matcap_subdir(&base)
 }
 
 pub fn find_blender_matcap_dir(cli_exe: &Path) -> Option<PathBuf> {
-    let root = cli_exe.parent()?;
-    let mut dirs: Vec<((u32, u32, u32), PathBuf)> = fs::read_dir(root).ok()?.filter_map(Result::ok)
-        .filter(|e| e.path().is_dir())
-        .filter_map(|e| {
-            let cand = e.path().join("datafiles").join("studiolights").join("matcap");
-            cand.is_dir().then(|| (parse_ver_tuple(&e.file_name().to_string_lossy()), cand))
-        })
-        .collect();
-    dirs.sort_by(|a, b| b.0.cmp(&a.0));
-    dirs.into_iter().next().map(|(_, p)| p)
+    find_latest_matcap_subdir(cli_exe.parent()?)
 }
 
 fn collect_matcaps_from_dir(
