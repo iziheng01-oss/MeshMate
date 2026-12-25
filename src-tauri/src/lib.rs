@@ -90,6 +90,10 @@ pub struct AppSettings {
     pub ratio: f64, pub structure: String, pub min_part_faces: u32, pub min_ratio: f64,
     pub same_dir: bool, pub custom_output_dir: String, pub format: String, pub suffix: String,
     pub theme: String, pub auto_run: bool, pub viewer_bg: String,
+    pub language: String,
+    pub point_cloud_fx: bool,
+    pub point_cloud_style: String,
+    pub point_cloud_speed: String,
     pub lan_worker_enabled: bool, pub lan_worker_pin: String,
     pub github_repo: String,
     pub hotkeys: HashMap<String, String>,
@@ -101,6 +105,10 @@ impl Default for AppSettings {
             ratio: 0.5, structure: "join".into(), min_part_faces: 200, min_ratio: 0.005,
             same_dir: true, custom_output_dir: "".into(), format: "stl".into(), suffix: "_lite".into(),
             theme: "light".into(), auto_run: false, viewer_bg: "white".into(),
+            language: "zh-CN".into(),
+            point_cloud_fx: true,
+            point_cloud_style: "adaptive".into(),
+            point_cloud_speed: "standard".into(),
             lan_worker_enabled: false, lan_worker_pin: "".into(),
             github_repo: updater::DEFAULT_GITHUB_REPO.into(),
             hotkeys: default_hotkeys(),
@@ -120,6 +128,13 @@ impl AppSettings {
         if self.theme != "light" && self.theme != "dark" { self.theme = "light".into(); }
         if !["white", "transparent", "black", "blue", "slate"].contains(&self.viewer_bg.as_str()) {
             self.viewer_bg = "white".into();
+        }
+        if self.language != "zh-CN" && self.language != "en" { self.language = "zh-CN".into(); }
+        if self.point_cloud_style != "adaptive" && self.point_cloud_style != "night" {
+            self.point_cloud_style = "adaptive".into();
+        }
+        if !["fast", "standard", "cinematic"].contains(&self.point_cloud_speed.as_str()) {
+            self.point_cloud_speed = "standard".into();
         }
         self.github_repo = self.github_repo.trim().to_string();
         let defs = default_hotkeys();

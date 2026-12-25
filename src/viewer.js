@@ -44,9 +44,12 @@ layout(location=1) in vec3 aNrm;
 uniform mat4 uMVP;
 uniform mat3 uWorldNrm;
 uniform mat3 uViewNrm;
+uniform vec2 uRevealZ;
 out vec3 vWorldNrm;
 out vec3 vViewNrm;
 out vec3 vBary;
+out float vLocalH;
+out vec3 vLocalP;
 flat out int vTriId;
 void main() {
   gl_Position = uMVP * vec4(aPos, 1.0);
@@ -55,6 +58,8 @@ void main() {
   int c = gl_VertexID % 3;
   vBary = c == 0 ? vec3(1.0, 0.0, 0.0) : (c == 1 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0));
   vTriId = gl_VertexID / 3;
+  vLocalH = 1.0 - clamp((aPos.z - uRevealZ.x) / max(uRevealZ.y, 1e-4), 0.0, 1.0);
+  vLocalP = aPos;
 }`;
 
 const MESH_FS = `#version 300 es
@@ -62,6 +67,8 @@ precision highp float;
 in vec3 vWorldNrm;
 in vec3 vViewNrm;
 in vec3 vBary;
+in float vLocalH;
+in vec3 vLocalP;
 flat in int vTriId;
 uniform sampler2D uMatCap;
 uniform sampler2D uMoldTex;
@@ -70,8 +77,20 @@ uniform vec3 uPullDir;
 uniform float uSinDraft;
 uniform int uHasShadow;
 uniform float uDarkBg;
+uniform float uRevealT;   // < 0.0 disables reveal, 0.0..1.0 animates wave-front crystallization
+uniform float uRevealDark;
 out vec4 fragColor;
 void main() {
+  float revealGlow = 0.0;
+  if (uRevealT >= 0.0) {
+    float ripple = 0.016 * sin(vLocalP.x * 0.45 + vLocalH * 18.0) + 0.012 * sin(vLocalP.y * 0.63 + vLocalP.z * 0.33);
+    float resolve = 0.24 + 0.50 * vLocalH + ripple;
+    float done = smoothstep(resolve - 0.055, resolve + 0.065, uRevealT);
+    float dither = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+    if (done < 0.015 || (done < 0.985 && dither > done)) discard;
+    revealGlow = exp(-pow((uRevealT - resolve) / 0.052, 2.0)) * (1.0 - smoothstep(0.86, 1.0, uRevealT));
+  }
+
   vec3 vn = normalize(vViewNrm);
   if (!gl_FrontFacing) vn = -vn;
   vec2 mcUV = clamp(vn.xy * 0.49 + 0.5, 0.005, 0.995);
@@ -105,7 +124,106 @@ void main() {
     float alpha = uMode == 2 ? 0.86 : 0.34;
     col = mix(col, wCol, edge * alpha);
   }
+
+  if (revealGlow > 0.005) {
+    float fres = pow(1.0 - max(abs(vn.z), 0.0), 1.8);
+    vec3 rimCol = uRevealDark > 0.5 ? vec3(0.45, 0.84, 1.0) : vec3(0.26, 0.44, 0.96);
+    col = mix(col, rimCol, clamp(revealGlow * (0.36 + 0.48 * fres), 0.0, 0.85));
+  }
   fragColor = vec4(col, 1.0);
+}`;
+
+const PARTICLE_VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec4 aPosH;    // xyz = local surface pt, w = h in [0..1] (0=top, 1=bottom)
+layout(location=1) in vec4 aSeeds;   // deterministic random seeds s0..s3 in [0..1)
+uniform mat4 uMVP;
+uniform float uT;
+uniform float uRadius;
+uniform float uPointScale;
+uniform float uDarkMode;
+uniform float uTrailFade;
+out vec3 vCol;
+out float vAlpha;
+void main() {
+  float h = aPosH.w;
+  float s0 = aSeeds.x, s1 = aSeeds.y, s2 = aSeeds.z, s3 = aSeeds.w;
+  float s4 = fract(s0 * 17.31 + s2 * 31.73);
+  float s5 = fract(s1 * 23.17 + s3 * 41.59);
+  float s6 = fract(s2 * 13.97 + s0 * 53.21);
+
+  float phase = 6.2831853 * s1;
+  float band = floor(s0 * 3.0);
+  float stream = 2.0943951 * band + 13.0 * h + 0.8 * sin(h * 8.1) + 0.49 * (s2 - 0.5);
+  float th = mix(stream, phase, smoothstep(0.69, 0.79, s3));
+  float isLocal = step(s4, 0.67);
+  float rad = (0.20 + 0.30 * pow(s1, 1.7)) * uRadius;
+  float scatter = mix(rad, (0.008 + 0.22 * pow(s2, 2.8)) * uRadius, isLocal);
+
+  float ripple = 0.016 * sin(aPosH.x * 0.45 + h * 18.0) + 0.012 * sin(aPosH.y * 0.63 + aPosH.z * 0.33);
+  float resolve = 0.24 + 0.50 * h + ripple;
+  float when = resolve + 0.08 * (s3 - 0.5);
+  float tails = pow(s5, 8.0) * 0.16;
+  float arrival = min(when + 0.11, mix(0.24 + 0.36 * h + 0.16 * s1, 0.08 + 0.22 * h + 0.14 * s1, isLocal) + tails);
+
+  float w = clamp((arrival - uT) / 0.50, 0.0, 1.0);
+  float delay = w * w * (1.6 - 0.6 * w);
+  float introSpread = (1.0 - smoothstep(-0.08, 0.32, uT)) * mix(0.03, 0.26 * (0.08 + 0.92 * s2 * s2), isLocal) * uRadius;
+  float amp = delay * scatter + introSpread;
+  float yawbias = sin(h * 10.0 + s6 * 14.0) * 0.14;
+  float theta = th + delay * 3.3 - uT * 5.5 + yawbias;
+  float zoff = mix(0.14 * sin(2.0 * theta + 6.0 * h) + 0.16 * (s2 - 0.5), (s0 - 0.5) * 1.45, isLocal);
+  float drift = (s6 - 0.5) * 0.12 * uRadius;
+  vec3 pos = aPosH.xyz + vec3(amp * cos(theta), amp * sin(theta), amp * zoff + delay * drift);
+
+  gl_Position = uMVP * vec4(pos, 1.0);
+
+  float hot = pow(clamp((s5 - 0.955) / 0.045, 0.0, 1.0), 2.0);
+  float giant = pow(clamp((s6 - 0.992) / 0.008, 0.0, 1.0), 2.0);
+  float power = exp(-pow((uT - resolve) / 0.052, 2.0));
+  float glitter = 0.68 + 0.32 * pow(sin(phase + uT * (17.0 + 48.0 * s4)), 4.0);
+  float fadeOut = 1.0 - smoothstep(when - 0.005, when + 0.125, uT);
+  float fadeIn = smoothstep(-0.02, 0.06, uT);
+
+  if (uDarkMode > 0.5) {
+    // Luminous celestial nebula (cyan / sapphire / warm gold / hot spark cores) on dark / night bg
+    vec3 cBlue = mix(vec3(0.14, 0.44, 0.96), vec3(0.45, 0.88, 1.0), s0);
+    vec3 cWarm = mix(vec3(1.0, 0.46, 0.16), vec3(1.0, 0.92, 0.68), s1);
+    vec3 tint = mix(cBlue, cWarm, smoothstep(0.32, 0.88, s2));
+    tint = mix(tint, vec3(1.0, 0.82, 0.46), hot * 0.8 + power * 0.35);
+    vCol = tint * (0.95 + power * 0.95 + hot * 0.85);
+    vAlpha = clamp((0.28 + 0.68 * pow(s4, 1.4) + hot * 0.45) * glitter * fadeOut * fadeIn * uTrailFade, 0.0, 1.0);
+  } else {
+    // Crisp high-contrast sapphire / indigo / cyan / amber sparks adapted for pure white / light canvas
+    vec3 cIndigo = mix(vec3(0.14, 0.28, 0.88), vec3(0.02, 0.56, 0.84), s0);
+    vec3 cViolet = mix(vec3(0.38, 0.24, 0.86), vec3(0.06, 0.66, 0.78), s1);
+    vec3 cGold   = mix(vec3(0.92, 0.46, 0.06), vec3(0.96, 0.64, 0.12), s0);
+    vec3 tint = mix(cIndigo, cViolet, smoothstep(0.25, 0.75, s2));
+    tint = mix(tint, cGold, smoothstep(0.76, 0.96, s3) * 0.85 + hot * 0.8);
+    vCol = mix(tint, vec3(0.08, 0.32, 0.94), power * 0.35);
+    vAlpha = clamp((0.36 + 0.58 * pow(s4, 1.2) + hot * 0.4 + power * 0.35) * glitter * fadeOut * fadeIn * uTrailFade, 0.0, 0.96);
+  }
+
+  float baseSz = (1.65 + 2.75 * pow(s6, 2.6) + hot * 3.4 + giant * 5.2) * (1.0 + power * 0.45);
+  gl_PointSize = clamp(baseSz * uPointScale, 1.25, 16.0);
+  if (vAlpha < 0.008) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+}`;
+
+const PARTICLE_FS = `#version 300 es
+precision highp float;
+in vec3 vCol;
+in float vAlpha;
+uniform float uDarkMode;
+out vec4 fragColor;
+void main() {
+  vec2 d = gl_PointCoord * 2.0 - 1.0;
+  float r2 = dot(d, d);
+  if (r2 > 1.0) discard;
+  float halo = exp(-r2 * 4.2);
+  float core = exp(-r2 * 14.0);
+  float mask = clamp(halo * 0.68 + core * 0.65, 0.0, 1.0);
+  vec3 c = uDarkMode > 0.5 ? (vCol * (0.85 + core * 0.85)) : mix(vCol, vec3(1.0), core * 0.28);
+  fragColor = vec4(c, vAlpha * mask);
 }`;
 
 const LINE_VS = `#version 300 es
@@ -319,6 +437,12 @@ export class Viewer3D {
     this.drag = null;
     this.dirty = true;
 
+    // Point-Cloud Assembly Reveal FX settings & per-layer animation states
+    this.pointCloudEnabled = true;
+    this.pointCloudStyle = 'adaptive'; // 'adaptive' | 'night'
+    this.pointCloudSpeed = 'standard'; // 'fast' | 'standard' | 'cinematic'
+    this.layerReveal = new Map();      // layerId -> { t0, dur, kind: 'load'|'replace'|'duplicate' }
+
     this._initGL();
     this._bindInput();
     // Instant ResizeObserver fix: ZERO stretching when maximizing or resizing window!
@@ -348,8 +472,10 @@ export class Viewer3D {
     const gl = this.gl;
     this.meshProg = this._compile(MESH_VS, MESH_FS);
     this.lineProg = this._compile(LINE_VS, LINE_FS);
-    this.uM = Object.fromEntries(['uMVP','uWorldNrm','uViewNrm','uMatCap','uMoldTex','uMode','uPullDir','uSinDraft','uHasShadow','uDarkBg'].map((n) => [n, gl.getUniformLocation(this.meshProg, n)]));
+    this.ptProg = this._compile(PARTICLE_VS, PARTICLE_FS);
+    this.uM = Object.fromEntries(['uMVP','uWorldNrm','uViewNrm','uMatCap','uMoldTex','uMode','uPullDir','uSinDraft','uHasShadow','uDarkBg','uRevealZ','uRevealT','uRevealDark'].map((n) => [n, gl.getUniformLocation(this.meshProg, n)]));
     this.uL = { uMVP: gl.getUniformLocation(this.lineProg, 'uMVP') };
+    this.uP = Object.fromEntries(['uMVP','uT','uRadius','uPointScale','uDarkMode','uTrailFade'].map((n) => [n, gl.getUniformLocation(this.ptProg, n)]));
 
     this.lineVao = gl.createVertexArray();
     this.lineVbo = gl.createBuffer();
@@ -427,6 +553,68 @@ export class Viewer3D {
     this.dirty = true;
   }
 
+  setPointCloudOptions({ enabled, style, speed } = {}) {
+    if (typeof enabled === 'boolean') this.pointCloudEnabled = enabled;
+    if (style === 'adaptive' || style === 'night') this.pointCloudStyle = style;
+    if (['fast', 'standard', 'cinematic'].includes(speed)) this.pointCloudSpeed = speed;
+    if (!this.pointCloudEnabled && this.layerReveal.size > 0) {
+      this.layerReveal.clear();
+      this.dirty = true;
+    }
+  }
+
+  _triggerLayerReveal(layerId, kind = 'load') {
+    if (!this.pointCloudEnabled || !layerId) return;
+    const durMap = {
+      fast:      { load: 720,  replace: 720,  duplicate: 520 },
+      standard:  { load: 1200, replace: 1200, duplicate: 760 },
+      cinematic: { load: 1900, replace: 1900, duplicate: 1120 },
+    };
+    const preset = durMap[this.pointCloudSpeed] || durMap.standard;
+    const dur = preset[kind] || preset.load;
+    this.layerReveal.set(layerId, { t0: performance.now(), dur, kind });
+    this.dirty = true;
+  }
+
+  /** Deterministically sample 18k..42k surface points (barycentric on low-poly, uniform stride on high-poly) for instant GPU particle reveal. */
+  _buildParticleBuffer(floats, meta) {
+    const gl = this.gl;
+    const triCount = Math.max(1, meta.triCount | 0);
+    const targetPts = Math.min(42000, Math.max(16000, Math.min(triCount * 3, 38000)));
+    const data = new Float32Array(targetPts * 8);
+    const zMin = meta.bboxMin[2], zSpan = Math.max(1e-4, meta.bboxMax[2] - zMin);
+    let seed = (triCount * 2654435761) >>> 0;
+    const rand = () => {
+      seed = (seed + 0x6D2B79F5) >>> 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const stride = triCount / targetPts;
+    for (let i = 0; i < targetPts; i++) {
+      const triIdx = Math.min(triCount - 1, Math.floor((i + rand() * 0.99) * stride));
+      const base = triIdx * 18; // 3 verts * 6 floats (pos + nrm)
+      let r1 = rand(), r2 = rand();
+      if (r1 + r2 > 1.0) { r1 = 1.0 - r1; r2 = 1.0 - r2; }
+      const r0 = 1.0 - r1 - r2;
+      const px = floats[base] * r0 + floats[base + 6] * r1 + floats[base + 12] * r2;
+      const py = floats[base + 1] * r0 + floats[base + 7] * r1 + floats[base + 13] * r2;
+      const pz = floats[base + 2] * r0 + floats[base + 8] * r1 + floats[base + 14] * r2;
+      const h = 1.0 - Math.max(0, Math.min(1, (pz - zMin) / zSpan));
+      const o = i * 8;
+      data[o] = px; data[o + 1] = py; data[o + 2] = pz; data[o + 3] = h;
+      data[o + 4] = rand(); data[o + 5] = rand(); data[o + 6] = rand(); data[o + 7] = rand();
+    }
+    const ptVao = gl.createVertexArray(), ptVbo = gl.createBuffer();
+    gl.bindVertexArray(ptVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, ptVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 32, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 16);
+    gl.bindVertexArray(null);
+    return { ptVao, ptVbo, ptCount: targetPts };
+  }
+
   _uploadPackedAsset(assetId, arrayBuf) {
     const dv = new DataView(arrayBuf);
     const metaLen = dv.getUint32(0, true);
@@ -438,6 +626,8 @@ export class Viewer3D {
     if (this.assets.has(assetId)) {
       const old = this.assets.get(assetId);
       gl.deleteBuffer(old.vbo); gl.deleteVertexArray(old.vao);
+      if (old.ptVbo) gl.deleteBuffer(old.ptVbo);
+      if (old.ptVao) gl.deleteVertexArray(old.ptVao);
       if (old.moldTex) gl.deleteTexture(old.moldTex);
     }
     const vao = gl.createVertexArray(), vbo = gl.createBuffer();
@@ -448,7 +638,13 @@ export class Viewer3D {
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
     gl.bindVertexArray(null);
 
-    this.assets.set(assetId, { vao, vbo, meta, vertexCount: meta.triCount * 3, moldTex: null, shadowReady: false });
+    const { ptVao, ptVbo, ptCount } = this._buildParticleBuffer(floats, meta);
+    const radius = Math.max(1e-3, Math.hypot(
+      meta.bboxMax[0] - meta.bboxMin[0],
+      meta.bboxMax[1] - meta.bboxMin[1],
+      meta.bboxMax[2] - meta.bboxMin[2],
+    ) * 0.5);
+    this.assets.set(assetId, { vao, vbo, ptVao, ptVbo, ptCount, radius, meta, vertexCount: meta.triCount * 3, moldTex: null, shadowReady: false });
     return meta;
   }
 
@@ -530,6 +726,8 @@ export class Viewer3D {
       if (!referenced.has(id)) {
         gl.deleteBuffer(a.vbo);
         gl.deleteVertexArray(a.vao);
+        if (a.ptVbo) gl.deleteBuffer(a.ptVbo);
+        if (a.ptVao) gl.deleteVertexArray(a.ptVao);
         if (a.moldTex) gl.deleteTexture(a.moldTex);
         this.assets.delete(id);
         invoke('remove_viewer_asset', { assetId: id }).catch(() => {});
@@ -654,6 +852,7 @@ export class Viewer3D {
     if (recordUndo && hasContent) this.pushUndo('全部删除');
     this.layers = [];
     this.collections = [];
+    this.layerReveal.clear();
     this.selectedLayerId = null;
     this.selectedLayerIds.clear();
     this.selectedCollectionId = null;
@@ -668,13 +867,14 @@ export class Viewer3D {
     this.cb.onSceneChange?.();
   }
 
-  async addModel(path, blenderPath, { replace = false, fit = true, visible = true, label = null, recordUndo = true } = {}) {
+  async addModel(path, blenderPath, { replace = false, fit = true, visible = true, label = null, recordUndo = true, animateReveal = true } = {}) {
     const { assetId, meta } = await this._loadAssetFromDisk(path, blenderPath);
     const hasContent = this.layers.length > 0 || this.collections.length > 0 || this.measurements.length > 0 || !!this.pendingPt;
     const prevSnap = (recordUndo && hasContent) ? this._captureSnapshot(replace ? '替换模型' : '追加模型') : null;
     if (replace) {
       this.layers = [];
       this.collections = [];
+      this.layerReveal.clear();
       this.selectedLayerId = null;
       this.selectedLayerIds.clear();
       this.selectedCollectionId = null;
@@ -700,6 +900,7 @@ export class Viewer3D {
       this.cb.onMeasureChange?.(this.measurements);
     }
     if (fit) this.fitView(false);
+    if (animateReveal && visible) this._triggerLayerReveal(id, replace ? 'replace' : 'load');
     if (this.moldActive && this.shadowUndercut) this.refreshMoldCheck();
     this.dirty = true;
     this.cb.onSceneChange?.();
@@ -708,8 +909,8 @@ export class Viewer3D {
 
   async openComparePair(origPath, decPath, blenderPath) {
     this.clearScene({ recordUndo: this.layers.length > 0 });
-    const { layer: l1, meta: m1 } = await this.addModel(origPath, blenderPath, { replace: false, fit: true, visible: false, label: `[原模] ${origPath.split(/[\\/]/).pop()}`, recordUndo: false });
-    const { layer: l2, meta: m2 } = await this.addModel(decPath, blenderPath, { replace: false, fit: false, visible: true, label: `[精简后] ${decPath.split(/[\\/]/).pop()}`, recordUndo: false });
+    const { layer: l1, meta: m1 } = await this.addModel(origPath, blenderPath, { replace: false, fit: true, visible: false, label: `[原模] ${origPath.split(/[\\/]/).pop()}`, recordUndo: false, animateReveal: false });
+    const { layer: l2, meta: m2 } = await this.addModel(decPath, blenderPath, { replace: false, fit: false, visible: true, label: `[精简后] ${decPath.split(/[\\/]/).pop()}`, recordUndo: false, animateReveal: true });
     this.comparePair = { origLayerId: l1.id, decLayerId: l2.id, showing: 'dec' };
     this.selectedLayerId = l2.id;
     this.selectedLayerIds = new Set([l2.id]);
@@ -878,6 +1079,7 @@ export class Viewer3D {
     this.selectedLayerId = dup.id;
     this.selectedLayerIds = new Set([dup.id]);
     this.selectedCollectionId = null;
+    this._triggerLayerReveal(dup.id, 'duplicate');
     this.dirty = true;
     this.cb.onSceneChange?.();
     if (startGrab) this.beginModalTransform('grab');
@@ -987,10 +1189,63 @@ export class Viewer3D {
     return this._computeBboxForLayers(this.getVisibleLayers());
   }
 
-  /** Strictly computes merged world bbox ONLY for active Collection (or active standalone layer). */
+  /** True when 2+ models are Shift-selected WITHOUT being merged into a Collection. */
+  isActiveMultiIndependent() {
+    if (this.selectedCollectionId && this.collections.some((c) => c.id === this.selectedCollectionId)) return false;
+    return this.getSelectedLayerIds().length >= 2;
+  }
+
+  /**
+   * Returns bounding boxes to draw in 3D viewport & HUD:
+   * - Active merged Collection -> 1 combined bbox for the whole collection
+   * - Unmerged Shift multi-select -> EACH selected visible model's OWN independent bbox (never combined!)
+   * - Single layer -> 1 bbox for that layer
+   */
+  getActiveDisplayBboxes() {
+    if (this.selectedCollectionId && this.collections.some((c) => c.id === this.selectedCollectionId)) {
+      const members = this.layers.filter((l) => l.collectionId === this.selectedCollectionId && l.visible && this.assets.has(l.assetId));
+      const b = this._computeBboxForLayers(members);
+      return b ? [{ layer: null, bbox: b }] : [];
+    }
+    const selIds = this.getSelectedLayerIds();
+    if (selIds.length >= 2) {
+      const out = [];
+      for (const id of selIds) {
+        const l = this.layers.find((x) => x.id === id);
+        if (!l || !l.visible || !this.assets.has(l.assetId)) continue;
+        const b = this.getLayerWorldBbox(l);
+        if (b) out.push({ layer: l, bbox: b });
+      }
+      return out;
+    }
+    const sel = this.getSelectedLayer();
+    if (!sel || !sel.visible || !this.assets.has(sel.assetId)) return [];
+    const b = this.getLayerWorldBbox(sel);
+    return b ? [{ layer: sel, bbox: b }] : [];
+  }
+
+  /** Target group for N-panel numeric fields: primary layer in independent multi-select, full collection when in a Collection. */
+  getNumericTargetGroup() {
+    if (this.isActiveMultiIndependent()) {
+      const sel = this.getSelectedLayer();
+      return (sel && this.assets.has(sel.assetId)) ? [sel] : [];
+    }
+    return this.getActiveLayerGroup();
+  }
+
+  /** Combined world bbox of active group (used for Gizmo pivot & Collection size). */
   getActiveBbox() {
     const visGroup = this.getActiveLayerGroup().filter((l) => l.visible);
     return this._computeBboxForLayers(visGroup);
+  }
+
+  /** Bbox shown in N-panel dimension inputs: primary layer's own bbox in independent multi-select, else active bbox. */
+  getPrimaryEditBbox() {
+    if (this.isActiveMultiIndependent()) {
+      const sel = this.getSelectedLayer();
+      return sel ? this.getLayerWorldBbox(sel) : null;
+    }
+    return this.getActiveBbox();
   }
 
   // ===== Group Transform Helpers & Active Transform API =====
@@ -1064,9 +1319,9 @@ export class Viewer3D {
 
   /** Set target X/Y/Z size in current display unit -> strictly uniform proportional scale on active layer/collection! */
   setProportionalDimension(axis, targetUnitVal) {
-    const group = this.getActiveLayerGroup();
+    const group = this.getNumericTargetGroup();
     if (!group.length || !(targetUnitVal > 0)) return;
-    const b = this.getActiveBbox() || this._computeBboxForLayers(group);
+    const b = this._computeBboxForLayers(group);
     if (!b) return;
     const curSpan = (b.max[axis] - b.min[axis]) * this.unitScale;
     if (curSpan <= 1e-6) return;
@@ -1083,7 +1338,7 @@ export class Viewer3D {
     const v = Number(val);
     if (!(v > 0)) return;
     const clamped = Math.max(0.0001, Math.min(10000, v));
-    const group = this.getActiveLayerGroup();
+    const group = this.getNumericTargetGroup();
     if (!group.length) return;
     const ref = this.getSelectedLayer() || group[0];
     if (Math.abs(ref.scale - clamped) < 1e-7) return;
@@ -1102,7 +1357,7 @@ export class Viewer3D {
   multiplyActiveScale(mul, recordUndo = true) {
     const m = Number(mul);
     if (!(m > 0) || Math.abs(m - 1) < 1e-9) return;
-    const group = this.getActiveLayerGroup();
+    const group = this.getNumericTargetGroup();
     if (!group.length) return;
     if (recordUndo) this.pushUndo('倍率缩放');
     const pivot = this._getActiveGroupPivot(group);
@@ -1115,7 +1370,7 @@ export class Viewer3D {
     const ai = Number(axis);
     if (ai < 0 || ai > 2) return;
     const v = Number(val) || 0;
-    const group = this.getActiveLayerGroup();
+    const group = this.getNumericTargetGroup();
     if (!group.length) return;
     const ref = this.getSelectedLayer() || group[0];
     const delta = v - ref.pos[ai];
@@ -1130,7 +1385,7 @@ export class Viewer3D {
     const ai = Number(axis);
     if (ai < 0 || ai > 2) return;
     const v = Number(val) || 0;
-    const group = this.getActiveLayerGroup();
+    const group = this.getNumericTargetGroup();
     if (!group.length) return;
     const ref = this.getSelectedLayer() || group[0];
     const delta = v - ref.rot[ai];
@@ -1149,7 +1404,7 @@ export class Viewer3D {
   rotateActive90(axis, recordUndo = true) {
     const ai = Number(axis);
     if (ai < 0 || ai > 2) return;
-    const group = this.getActiveLayerGroup();
+    const group = this.getNumericTargetGroup();
     if (!group.length) return;
     if (recordUndo) this.pushUndo('旋转 90°');
     if (group.length === 1) {
@@ -1868,13 +2123,46 @@ export class Viewer3D {
   _drawSceneCore(vp, viewNrm, includeOverlays) {
     const gl = this.gl;
     const bg = BG_MAP[this.bgMode] || BG_MAP.white;
-    gl.clearColor(bg.rgba[0], bg.rgba[1], bg.rgba[2], bg.rgba[3]);
+    const vis = this.getVisibleLayers();
+
+    // Evaluate active point-cloud reveal progress per layer (skipped during offscreen export!)
+    const now = performance.now();
+    const activeReveals = [];
+    let nightBlend = 0.0;
+    if (includeOverlays && this.pointCloudEnabled && this.layerReveal.size > 0) {
+      for (const [lid, rv] of [...this.layerReveal.entries()]) {
+        const t = (now - rv.t0) / Math.max(100, rv.dur);
+        if (t >= 1.0) {
+          this.layerReveal.delete(lid);
+        } else {
+          const l = vis.find((x) => x.id === lid);
+          if (l) {
+            activeReveals.push({ layer: l, t: Math.max(0, t), kind: rv.kind });
+            if (this.pointCloudStyle === 'night' && rv.kind !== 'duplicate') {
+              const u = Math.max(0, Math.min(1, (t - 0.74) / 0.26));
+              const smoothFade = u * u * (3 - 2 * u);
+              nightBlend = Math.max(nightBlend, 1.0 - smoothFade);
+            }
+          }
+        }
+      }
+    }
+
+    const rBg = bg.rgba[0] * (1 - nightBlend) + 0.012 * nightBlend;
+    const gBg = bg.rgba[1] * (1 - nightBlend) + 0.022 * nightBlend;
+    const bBg = bg.rgba[2] * (1 - nightBlend) + 0.058 * nightBlend;
+    const aBg = bg.rgba[3] * (1 - nightBlend) + 1.0 * nightBlend;
+    const darkForFx = bg.dark || nightBlend > 0.35;
+
+    gl.clearColor(rBg, gBg, bBg, aBg);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
 
-    const vis = this.getVisibleLayers();
     if (!vis.length) return;
 
+    const revealByLayer = new Map(activeReveals.map((r) => [r.layer.id, r]));
     const modeInt = this.moldActive
       ? (this.moldWire ? 4 : 3)
       : (this.displayMode === 'matcap_wire' ? 1 : this.displayMode === 'wire' ? 2 : 0);
@@ -1884,15 +2172,19 @@ export class Viewer3D {
     gl.uniform1i(this.uM.uMode, modeInt);
     gl.uniform3fv(this.uM.uPullDir, v3norm(this.pullDir));
     gl.uniform1f(this.uM.uSinDraft, Math.sin(this.draftDeg * Math.PI / 180));
-    gl.uniform1f(this.uM.uDarkBg, bg.dark ? 1.0 : 0.0);
+    gl.uniform1f(this.uM.uDarkBg, darkForFx ? 1.0 : 0.0);
+    gl.uniform1f(this.uM.uRevealDark, darkForFx ? 1.0 : 0.0);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.matcapTex); gl.uniform1i(this.uM.uMatCap, 0);
 
     for (const l of vis) {
       const asset = this.assets.get(l.assetId);
       const { mat4, rot3 } = buildLayerMatrix(l, asset.meta);
       const mvp = m4mul(vp, mat4);
+      const rv = revealByLayer.get(l.id);
       gl.uniformMatrix4fv(this.uM.uMVP, false, mvp);
       gl.uniformMatrix3fv(this.uM.uWorldNrm, false, rot3);
+      gl.uniform2f(this.uM.uRevealZ, asset.meta.bboxMin[2], Math.max(1e-4, asset.meta.bboxMax[2] - asset.meta.bboxMin[2]));
+      gl.uniform1f(this.uM.uRevealT, rv ? rv.t : -1.0);
       const hasSh = (this.moldActive && this.shadowUndercut && asset.shadowReady && asset.moldTex) ? 1 : 0;
       gl.uniform1i(this.uM.uHasShadow, hasSh);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, hasSh ? asset.moldTex : this.dummyMoldTex); gl.uniform1i(this.uM.uMoldTex, 1);
@@ -1901,9 +2193,56 @@ export class Viewer3D {
     }
     gl.bindVertexArray(null);
 
+    // Draw swirling luminous point-cloud assembly reveal for animating layers
+    if (activeReveals.length > 0) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      gl.useProgram(this.ptProg);
+      gl.enable(gl.BLEND);
+      gl.depthMask(false);
+      if (darkForFx) gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+      else gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.uniform1f(this.uP.uDarkMode, darkForFx ? 1.0 : 0.0);
+
+      for (const rv of activeReveals) {
+        const asset = this.assets.get(rv.layer.assetId);
+        if (!asset?.ptVao) continue;
+        const { mat4 } = buildLayerMatrix(rv.layer, asset.meta);
+        const mvp = m4mul(vp, mat4);
+        gl.uniformMatrix4fv(this.uP.uMVP, false, mvp);
+        gl.uniform1f(this.uP.uRadius, asset.radius);
+        gl.bindVertexArray(asset.ptVao);
+
+        // Orbital motion-trail echoes (3 fast lagged passes while particles swirl rapidly)
+        if (rv.t < 0.80) {
+          const trails = [
+            { dt: -0.042, fade: 0.24, sc: 0.68 },
+            { dt: -0.026, fade: 0.36, sc: 0.78 },
+            { dt: -0.012, fade: 0.52, sc: 0.88 },
+          ];
+          const trailCnt = Math.min(asset.ptCount, 14000);
+          for (const tr of trails) {
+            const tt = Math.max(0.0, rv.t + tr.dt);
+            gl.uniform1f(this.uP.uT, tt);
+            gl.uniform1f(this.uP.uPointScale, dpr * tr.sc);
+            gl.uniform1f(this.uP.uTrailFade, tr.fade);
+            gl.drawArrays(gl.POINTS, 0, trailCnt);
+          }
+        }
+        // Main crisp particle cloud
+        gl.uniform1f(this.uP.uT, rv.t);
+        gl.uniform1f(this.uP.uPointScale, dpr);
+        gl.uniform1f(this.uP.uTrailFade, 1.0);
+        gl.drawArrays(gl.POINTS, 0, asset.ptCount);
+      }
+      gl.bindVertexArray(null);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
+
     if (!includeOverlays) return;
-    const bbox = this.getActiveBbox();
-    const lines = this._buildOverlayLines(bbox);
+    const bboxes = this.getActiveDisplayBboxes();
+    const activeBbox = this.getActiveBbox();
+    const lines = this._buildOverlayLines(bboxes, activeBbox);
     if (lines.length > 0) {
       gl.useProgram(this.lineProg);
       gl.uniformMatrix4fv(this.uL.uMVP, false, vp);
@@ -2022,18 +2361,24 @@ export class Viewer3D {
     gl.bindVertexArray(null);
   }
 
-  _buildOverlayLines(bbox) {
+  _buildOverlayLines(bboxes, activeBbox = null) {
     const verts = [];
     const pushSeg = (a, b, col) => verts.push(a[0],a[1],a[2],col[0],col[1],col[2], b[0],b[1],b[2],col[0],col[1],col[2]);
-    if (this.showBbox && bbox) {
-      const [x0,y0,z0] = bbox.min, [x1,y1,z1] = bbox.max;
+    if (this.showBbox && Array.isArray(bboxes) && bboxes.length > 0) {
       const gold = [0.92, 0.68, 0.04];
-      const p = [[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]];
-      for (const [i,j] of [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]]) pushSeg(p[i], p[j], gold);
+      const edges = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+      for (const entry of bboxes) {
+        const b = entry?.bbox;
+        if (!b) continue;
+        const [x0,y0,z0] = b.min, [x1,y1,z1] = b.max;
+        const p = [[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]];
+        for (const [i,j] of edges) pushSeg(p[i], p[j], gold);
+      }
     }
-    if (this.moldActive && bbox) {
-      const ctr = [(bbox.min[0]+bbox.max[0])*0.5, (bbox.min[1]+bbox.max[1])*0.5, (bbox.min[2]+bbox.max[2])*0.5];
-      const diag = Math.hypot(bbox.max[0]-bbox.min[0], bbox.max[1]-bbox.min[1], bbox.max[2]-bbox.min[2]);
+    const mb = activeBbox || bboxes?.[0]?.bbox;
+    if (this.moldActive && mb) {
+      const ctr = [(mb.min[0]+mb.max[0])*0.5, (mb.min[1]+mb.max[1])*0.5, (mb.min[2]+mb.max[2])*0.5];
+      const diag = Math.hypot(mb.max[0]-mb.min[0], mb.max[1]-mb.min[1], mb.max[2]-mb.min[2]);
       const d = v3norm(this.pullDir), start = v3add(ctr, v3mul(d, diag*0.55)), tip = v3add(ctr, v3mul(d, diag*0.92));
       const cyan = [0.06, 0.68, 0.94];
       pushSeg(start, tip, cyan);
@@ -2046,21 +2391,25 @@ export class Viewer3D {
   }
 
   _updateHud(vp) {
-    const bbox = this.getActiveBbox();
-    if (!bbox && !this.pendingPt && !this.measurements.length) { this.hud.innerHTML = ''; return; }
+    const bboxes = this.getActiveDisplayBboxes();
+    if (!bboxes.length && !this.pendingPt && !this.measurements.length) { this.hud.innerHTML = ''; return; }
     const rect = this.canvas.getBoundingClientRect(), cw = rect.width, ch = rect.height;
     let html = '';
-    if (this.showBbox && bbox) {
-      const [x0,y0,z0] = bbox.min, [x1,y1,z1] = bbox.max;
+    if (this.showBbox && bboxes.length > 0) {
       const u = ` ${this.unitLabel}`;
-      for (const lb of [
-        { pt: [(x0+x1)*0.5, y1, z1], txt: `X: ${((x1-x0)*this.unitScale).toFixed(3)}${u}` },
-        { pt: [x0, (y0+y1)*0.5, z1], txt: `Y: ${((y1-y0)*this.unitScale).toFixed(3)}${u}` },
-        { pt: [x0, y0, (z0+z1)*0.5], txt: `Z: ${((z1-z0)*this.unitScale).toFixed(3)}${u}` },
-      ]) {
-        const sp = projectPt(vp, lb.pt, cw, ch);
-        if (sp && sp.x > -40 && sp.x < cw + 40 && sp.y > -20 && sp.y < ch + 20)
-          html += `<div class="magics-dim-tag" style="transform:translate(${sp.x.toFixed(1)}px,${sp.y.toFixed(1)}px) translate(-50%,-50%)">${lb.txt}</div>`;
+      for (const entry of bboxes) {
+        const b = entry?.bbox;
+        if (!b) continue;
+        const [x0,y0,z0] = b.min, [x1,y1,z1] = b.max;
+        for (const lb of [
+          { pt: [(x0+x1)*0.5, y1, z1], txt: `X: ${((x1-x0)*this.unitScale).toFixed(3)}${u}` },
+          { pt: [x0, (y0+y1)*0.5, z1], txt: `Y: ${((y1-y0)*this.unitScale).toFixed(3)}${u}` },
+          { pt: [x0, y0, (z0+z1)*0.5], txt: `Z: ${((z1-z0)*this.unitScale).toFixed(3)}${u}` },
+        ]) {
+          const sp = projectPt(vp, lb.pt, cw, ch);
+          if (sp && sp.x > -40 && sp.x < cw + 40 && sp.y > -20 && sp.y < ch + 20)
+            html += `<div class="magics-dim-tag" style="transform:translate(${sp.x.toFixed(1)}px,${sp.y.toFixed(1)}px) translate(-50%,-50%)">${lb.txt}</div>`;
+        }
       }
     }
     if (this.pendingPt) {
@@ -2214,6 +2563,7 @@ export class Viewer3D {
       if (t >= 1) this.glide = null;
       this.dirty = true;
     }
+    if (this.layerReveal.size > 0) this.dirty = true;
     if (this.dirty) {
       this.dirty = false;
       this.render();

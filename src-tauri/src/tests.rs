@@ -196,6 +196,10 @@ fn prop_settings_sanitization_bounds() {
     assert_eq!(def.format, "stl");
     assert_eq!(def.suffix, "_lite");
     assert_eq!(def.viewer_bg, "white");
+    assert_eq!(def.language, "zh-CN");
+    assert!(def.point_cloud_fx);
+    assert_eq!(def.point_cloud_style, "adaptive");
+    assert_eq!(def.point_cloud_speed, "standard");
     assert_eq!(def.hotkeys.get("toggle_ortho").map(String::as_str), Some("KeyB"));
 
     let modes = ["size", "ratio", "bogus", ""];
@@ -203,6 +207,9 @@ fn prop_settings_sanitization_bounds() {
     let structs = ["join", "parts", "boolean"];
     let fmts = ["same", "stl", "obj", "glb", "fbx", "ply", "usd", "abc", "blend", "exe", "dae"];
     let bgs = ["white", "transparent", "black", "blue", "slate", "neon", ""];
+    let langs = ["zh-CN", "en", "ja", ""];
+    let pc_styles = ["adaptive", "night", "neon", ""];
+    let pc_speeds = ["fast", "standard", "cinematic", "turbo", ""];
     for i in 0..500 {
         let mut hk = std::collections::HashMap::new();
         if i % 3 == 0 { hk.insert("toggle_ortho".into(), "Numpad5".into()); }
@@ -223,6 +230,10 @@ fn prop_settings_sanitization_bounds() {
             theme: if i % 3 == 0 { "dark".into() } else if i % 3 == 1 { "light".into() } else { "bogus".into() },
             auto_run: i % 2 == 0,
             viewer_bg: bgs[rng.usize(0, bgs.len() - 1)].into(),
+            language: langs[rng.usize(0, langs.len() - 1)].into(),
+            point_cloud_fx: i % 2 == 0,
+            point_cloud_style: pc_styles[rng.usize(0, pc_styles.len() - 1)].into(),
+            point_cloud_speed: pc_speeds[rng.usize(0, pc_speeds.len() - 1)].into(),
             lan_worker_enabled: i % 2 == 0,
             lan_worker_pin: rng.ascii_str(6),
             github_repo: rng.ascii_str(12),
@@ -239,6 +250,9 @@ fn prop_settings_sanitization_bounds() {
         assert!(clean.min_ratio.is_finite() && (0.001..=0.2).contains(&clean.min_ratio));
         assert!(["same", "stl", "obj", "glb", "fbx", "ply", "usd", "abc", "blend"].contains(&clean.format.as_str()));
         assert!(["white", "transparent", "black", "blue", "slate"].contains(&clean.viewer_bg.as_str()));
+        assert!(clean.language == "zh-CN" || clean.language == "en");
+        assert!(clean.point_cloud_style == "adaptive" || clean.point_cloud_style == "night");
+        assert!(["fast", "standard", "cinematic"].contains(&clean.point_cloud_speed.as_str()));
         assert!(clean.hotkeys.contains_key("toggle_ortho"));
         assert!(clean.hotkeys.contains_key("measure_undo"));
         // Idempotence: sanitize(sanitize(x)) == sanitize(x)
@@ -1259,6 +1273,10 @@ fn prop_settings_migrates_legacy_meshlite_to_meshmate() {
     assert!(migrated.lan_worker_enabled);
     assert_eq!(migrated.lan_worker_pin, "5151");
     assert_eq!(migrated.theme, "dark");
+    assert_eq!(migrated.language, "zh-CN");
+    assert!(migrated.point_cloud_fx);
+    assert_eq!(migrated.point_cloud_style, "adaptive");
+    assert_eq!(migrated.point_cloud_speed, "standard");
     assert_eq!(migrated.hotkeys.get("toggle_ortho").map(String::as_str), Some("Numpad5"));
     assert_eq!(migrated.hotkeys.get("toggle_n_panel").map(String::as_str), Some("KeyN"));
 

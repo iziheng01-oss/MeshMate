@@ -4,10 +4,11 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { Viewer3D } from './viewer.js';
+import { setLang, t } from './i18n.js';
 
 const MODEL_EXTS = ['stl', 'obj', 'glb', 'gltf', 'fbx', 'ply', 'usd', 'usdc', 'usda', 'usdz', 'abc', 'blend', '3mf'];
 const VIEWER_EXTS = [...MODEL_EXTS, 'stp', 'step', 'igs', 'iges', 'brep'];
-const APP_VERSION = '5.1.0';
+const APP_VERSION = '5.2.0';
 const $ = (id) => document.getElementById(id);
 const rows = new Map();
 
@@ -18,12 +19,10 @@ const DEFAULT_HOTKEYS = {
   view_front: 'Numpad1', view_back: 'Ctrl+Numpad1', view_right: 'Numpad3', view_left: 'Ctrl+Numpad3',
   view_top: 'Numpad7', view_bottom: 'Ctrl+Numpad7', view_home: 'Home', view_iso: 'KeyI', toggle_n_panel: 'KeyN',
 };
-const HK_LABELS = [
-  ['toggle_ortho', '切换正交/透视'], ['grab', '移动模型'], ['rotate', '旋转模型'], ['scale', '等比缩放'],
-  ['duplicate', '复制图层'], ['reset_pos', '位置归零'], ['reset_rot', '旋转归零'], ['reset_scale', '缩放归 1'],
-  ['measure_undo', '测距撤销'], ['blink_compare', '原模/精简切换'], ['toggle_n_panel', '变换数值面板 (N)'],
-  ['view_front', '正视图'], ['view_back', '后视图'], ['view_right', '右视图'], ['view_left', '左视图'],
-  ['view_top', '顶视图'], ['view_bottom', '底视图'], ['view_home', 'Home 视图'], ['view_iso', 'ISO 视图'],
+const HK_KEYS = [
+  'toggle_ortho', 'grab', 'rotate', 'scale', 'duplicate', 'reset_pos', 'reset_rot', 'reset_scale',
+  'measure_undo', 'blink_compare', 'toggle_n_panel',
+  'view_front', 'view_back', 'view_right', 'view_left', 'view_top', 'view_bottom', 'view_home', 'view_iso',
 ];
 
 const st = {
@@ -34,12 +33,14 @@ const st = {
   lanSelf: null, lanPeers: [], selectedNodes: new Set(['local']),
   blender: { path: '', version: '', valid: false }, lastOut: '',
   pendingImport: null, editingTargetId: null, matcapsLoaded: false, matcaps: [], activeMatCap: null,
-  recordingHk: null, draftHotkeys: { ...DEFAULT_HOTKEYS },
+  recordingHk: null, draftHotkeys: { ...DEFAULT_HOTKEYS }, prevSettingsLang: null,
   updateInfo: null, checkingUpdate: false, installingUpdate: false,
   cfg: {
     blender_path: '', mode: 'size', target_value: 50, target_unit: 'MB', ratio: 0.5, structure: 'join',
     min_part_faces: 200, min_ratio: 0.005, same_dir: true, custom_output_dir: '', format: 'stl', suffix: '_lite',
-    theme: 'light', auto_run: false, viewer_bg: 'white', lan_worker_enabled: false, lan_worker_pin: '',
+    theme: 'light', auto_run: false, viewer_bg: 'white',
+    language: 'zh-CN', point_cloud_fx: true, point_cloud_style: 'adaptive', point_cloud_speed: 'standard',
+    lan_worker_enabled: false, lan_worker_pin: '',
     github_repo: '',
     hotkeys: { ...DEFAULT_HOTKEYS },
   },
@@ -55,8 +56,8 @@ const hideCtx = () => $('row-context-menu').classList.add('hidden');
 const hideViewerPops = () => ['v-pop-open', 'v-pop-view', 'v-pop-disp', 'v-pop-bg', 'v-pop-export', 'v-pop-save'].forEach((id) => $(id)?.classList.add('hidden'));
 const itemPaths = (it) => (it.paths?.length ? it.paths : [it.path]);
 const globalTargetLabel = () => $('sel-mode').value === 'ratio'
-  ? `默认 r${(Number($('inp-ratio').value) || 0.5).toFixed(2).replace(/0+$/, '').replace(/\.$/, '')}`
-  : `默认 ${Number($('inp-target-value').value) || 50}${$('sel-target-unit').value || 'MB'}`;
+  ? t('dyn.defaultRatio', { v: (Number($('inp-ratio').value) || 0.5).toFixed(2).replace(/0+$/, '').replace(/\.$/, '') })
+  : t('dyn.defaultSize', { v: Number($('inp-target-value').value) || 50, u: $('sel-target-unit').value || 'MB' });
 const prettyKey = (c) => (c || '').replace(/Key([A-Z])/g, '$1').replace(/Digit(\d)/g, '$1').replace(/Numpad(\d)/g, 'Num$1');
 const eventToCombo = (e) => ['Control', 'Shift', 'Alt', 'Meta'].includes(e.key) ? null : `${e.ctrlKey ? 'Ctrl+' : ''}${e.altKey ? 'Alt+' : ''}${e.shiftKey ? 'Shift+' : ''}${e.code}`;
 const getHk = (a) => st.cfg.hotkeys?.[a] || DEFAULT_HOTKEYS[a] || '';
@@ -100,6 +101,43 @@ function switchPage(page) {
   if (page === 'fbx') syncFbxUI();
 }
 
+function applyLanguage(lang) {
+  const normalized = setLang(lang);
+  st.cfg.language = normalized;
+  if ($('sel-language')) $('sel-language').value = normalized;
+  refreshAllLocalizedUI();
+}
+
+function refreshAllLocalizedUI() {
+  if ($('blender-pill-text')) {
+    $('blender-pill-text').textContent = st.blender.valid ? (st.blender.version || t('top.blenderReady')) : t('top.blenderMissing');
+  }
+  if (st.updateInfo?.has_update && $('update-pill-text')) {
+    $('update-pill-text').textContent = t('dyn.updateFoundPill', { ver: formatVerTag(st.updateInfo.latest_version) });
+  }
+  syncHotkeyLabels();
+  syncViewerPanels();
+  renderTable();
+  renderLanBar();
+  updateLanHostInfo();
+  renderBlendList();
+  syncFbxUI();
+  if (!$('modal-settings').classList.contains('hidden')) renderHotkeysEditor();
+}
+
+function syncPointCloudOptionsToViewer() {
+  viewer?.setPointCloudOptions({
+    enabled: st.cfg.point_cloud_fx !== false,
+    style: st.cfg.point_cloud_style || 'adaptive',
+    speed: st.cfg.point_cloud_speed || 'standard',
+  });
+}
+
+function syncPcFxSubState() {
+  const on = $('chk-pc-fx')?.checked !== false;
+  $('pc-fx-sub')?.classList.toggle('disabled', !on);
+}
+
 // ===== 3D Viewer =====
 function syncToolButtons(tool) {
   document.querySelectorAll('.v-tool-btn[data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
@@ -108,16 +146,22 @@ function ensureViewer() {
   if (viewer) return viewer;
   viewer = new Viewer3D($('viewer-canvas'), $('viewer-hud'), {
     onMeasureChange: (l) => { $('v-btn-measure-clear').classList.toggle('hidden', !l.length); $('v-btn-measure-undo').classList.toggle('hidden', !l.length && !viewer?.pendingPt); },
-    onMoldStats: (s) => { $('v-mold-stats').textContent = `前模 ${s.front_pct}% · 后模 ${s.back_pct}% · 零拔 ${s.zero_pct}%${viewer.shadowUndercut ? ` · 真倒扣 ${s.trapped_pct}% (${s.elapsed_ms}ms)` : ''}`; },
+    onMoldStats: (s) => {
+      $('v-mold-stats').textContent = t('dyn.moldStats', { f: s.front_pct, b: s.back_pct, z: s.zero_pct })
+        + (viewer.shadowUndercut ? t('dyn.moldTrap', { t: s.trapped_pct, ms: s.elapsed_ms }) : '');
+    },
     onSceneChange: syncViewerPanels, onTransformChange: syncTransformInputs, onToolChange: syncToolButtons,
     onModalOpChange: (op) => {
       const p = $('v-modal-op-pill');
       if (!op) return p.classList.add('hidden');
-      p.textContent = `${{ grab: '移动', rotate: '旋转', scale: '等比缩放' }[op.kind]}${op.axis ? ` (锁 ${op.axis.toUpperCase()} 轴)` : ' (可按 X/Y/Z 锁轴)'} · 左键/Enter 确认 · 右键/Esc 取消`;
+      const kLbl = { grab: t('dyn.modalGrab'), rotate: t('dyn.modalRotate'), scale: t('dyn.modalScale') }[op.kind] || op.kind;
+      const axLbl = op.axis ? t('dyn.modalLockAxis', { axis: op.axis.toUpperCase() }) : t('dyn.modalPressAxis');
+      p.textContent = `${kLbl}${axLbl}${t('dyn.modalConfirm')}`;
       p.classList.remove('hidden');
     },
   });
   viewer.setBgMode(st.cfg.viewer_bg || 'white');
+  syncPointCloudOptionsToViewer();
   return viewer;
 }
 
@@ -155,8 +199,8 @@ function syncViewerPanels() {
     const inActiveCol = viewer.selectedCollectionId && l.collectionId === viewer.selectedCollectionId;
     const isSel = viewer.isLayerSelected ? viewer.isLayerSelected(l.id) : selIdSet.has(l.id);
     row.className = `vl-item${(isSel || inActiveCol) ? ' active' : ''}${l.visible ? '' : ' hidden-layer'}`;
-    row.title = '点击选中 · Shift+点击加减选多个模型';
-    row.innerHTML = `<input type="checkbox" class="vl-chk" ${st.checkedLayerIds.has(l.id) ? 'checked' : ''} title="勾选多个图层可合并为集合" /><button class="vl-eye" title="显示/隐藏">${l.visible ? '👁' : '🙈'}</button><span class="vl-name"></span><button class="vl-del" title="删除此图层">✕</button>`;
+    row.title = t('dyn.layerTitle');
+    row.innerHTML = `<input type="checkbox" class="vl-chk" ${st.checkedLayerIds.has(l.id) ? 'checked' : ''} title="${t('dyn.chkTitle')}" /><button class="vl-eye" title="${t('dyn.eyeTitle')}">${l.visible ? '👁' : '🙈'}</button><span class="vl-name"></span><button class="vl-del" title="${t('dyn.delTitle')}">✕</button>`;
     const nm = row.querySelector('.vl-name'); nm.textContent = l.name; nm.title = l.path || l.name;
     row.querySelector('.vl-chk').onclick = (e) => {
       e.stopPropagation();
@@ -177,7 +221,7 @@ function syncViewerPanels() {
     card.className = `vl-col-card${viewer.selectedCollectionId === col.id ? ' active' : ''}`;
     const hd = document.createElement('div');
     hd.className = 'vl-col-head';
-    hd.innerHTML = `<button class="vl-eye" data-a="exp" title="展开/折叠">${col.expanded ? '▾' : '▸'}</button><button class="vl-eye" data-a="vis" title="显示/隐藏整个集合">${allVis ? '👁' : '🙈'}</button><span class="vl-name">📁 ${col.name} (${members.length})</span><button class="vl-mini-btn" data-a="ungroup" title="解散集合（恢复独立尺寸计算）">解散</button>`;
+    hd.innerHTML = `<button class="vl-eye" data-a="exp" title="${t('dyn.colExpTitle')}">${col.expanded ? '▾' : '▸'}</button><button class="vl-eye" data-a="vis" title="${t('dyn.colVisTitle')}">${allVis ? '👁' : '🙈'}</button><span class="vl-name">📁 ${col.name} (${members.length})</span><button class="vl-mini-btn" data-a="ungroup" title="${t('dyn.colUngroupTitle')}">${t('dyn.colUngroup')}</button>`;
     hd.onclick = () => viewer.selectCollection(col.id);
     hd.querySelector('[data-a="exp"]').onclick = (e) => { e.stopPropagation(); viewer.toggleCollectionExpanded(col.id); };
     hd.querySelector('[data-a="vis"]').onclick = (e) => { e.stopPropagation(); viewer.toggleCollectionVisible(col.id); };
@@ -199,27 +243,66 @@ function syncViewerPanels() {
   $('vl-xform-sec').classList.toggle('hidden', !sel);
   $('vl-n-empty').classList.toggle('hidden', !!sel);
   const colObj = viewer.selectedCollectionId ? (viewer.collections || []).find((c) => c.id === viewer.selectedCollectionId) : null;
-  const isMultiSel = !colObj && selIds.length >= 2;
-  $('vl-scope-badge').textContent = colObj ? `集合 · ${grp.length}层` : isMultiSel ? `多选 · ${selIds.length}个` : sel ? '独立图层' : '';
+  const isMultiSel = viewer.isActiveMultiIndependent?.() ?? (!colObj && selIds.length >= 2);
+  $('vl-scope-badge').textContent = colObj ? t('dyn.scopeCol', { n: grp.length }) : isMultiSel ? t('dyn.scopeMulti', { n: selIds.length }) : sel ? t('dyn.scopeSingle') : '';
   syncTransformInputs();
-  const m = sel && viewer.assets.get(sel.assetId)?.meta, b = sel && (viewer.getActiveBbox?.() || viewer.getSceneWorldBbox());
+  const m = sel && viewer.assets.get(sel.assetId)?.meta;
+  const b = sel && (colObj ? viewer.getActiveBbox?.() : viewer.getLayerWorldBbox?.(sel));
   const dimsStr = b ? [0, 1, 2].map((k) => ((b.max[k] - b.min[k]) * viewer.unitScale).toFixed(2)).join('×') : '';
-  const scopeTitle = colObj ? `[集合] ${colObj.name} (${grp.length}层)` : sel?.name;
-  $('v-info-pill').textContent = (isMultiSel && b)
-    ? `已选 ${selIds.length} 个模型 · 合并尺寸 ${dimsStr} ${viewer.unitLabel} · Shift+点击加减选 · 可直接点「合并集合」`
+  const scopeTitle = colObj ? t('dyn.infoCol', { name: colObj.name, n: grp.length }) : sel?.name;
+  $('v-info-pill').textContent = isMultiSel
+    ? t('dyn.infoMulti', { n: selIds.length })
     : (m && b)
-    ? `${scopeTitle} · ${fmtN(m.triCount)} 面 · ${dimsStr} ${viewer.unitLabel} · Shift+点击加选 · Ctrl+Z 撤回 · ${prettyKey(getHk('toggle_ortho'))} 切正交/透视`
-    : `中键旋转 · Shift+左键多选 · Shift+中键平移 · Alt+中键吸附视角 · Ctrl+Z 全操作撤回 · ${prettyKey(getHk('toggle_ortho'))} 切正交/透视`;
+    ? t('dyn.infoSingle', { title: scopeTitle, faces: fmtN(m.triCount), dims: dimsStr, u: viewer.unitLabel, hk: prettyKey(getHk('toggle_ortho')) })
+    : t('dyn.infoEmpty', { hk: prettyKey(getHk('toggle_ortho')) });
+}
+
+function renderMultiSelectedDims() {
+  const box = $('vl-multi-dims');
+  if (!box || !viewer) return;
+  if (!viewer.isActiveMultiIndependent?.()) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+  const selIds = viewer.getSelectedLayerIds();
+  const primaryId = viewer.getSelectedLayer()?.id;
+  box.classList.remove('hidden');
+  box.innerHTML = '';
+  const hd = document.createElement('div');
+  hd.className = 'vl-multi-dims-head';
+  hd.textContent = `${t('vl.multiDimsTitle')} (${selIds.length})`;
+  box.appendChild(hd);
+  for (const id of selIds) {
+    const l = viewer.layers.find((x) => x.id === id);
+    if (!l) continue;
+    const b = viewer.getLayerWorldBbox(l);
+    const dims = b
+      ? `X ${((b.max[0] - b.min[0]) * viewer.unitScale).toFixed(2)} · Y ${((b.max[1] - b.min[1]) * viewer.unitScale).toFixed(2)} · Z ${((b.max[2] - b.min[2]) * viewer.unitScale).toFixed(2)} ${viewer.unitLabel}`
+      : '-';
+    const row = document.createElement('div');
+    const isPrim = l.id === primaryId;
+    row.className = `vl-multi-dim-row${isPrim ? ' primary' : ''}`;
+    row.innerHTML = `<div class="vl-multi-dim-top"><span class="vl-multi-dim-name"></span>${isPrim ? `<span class="vl-multi-dim-tag">${t('dyn.primaryTag')}</span>` : ''}</div><div class="vl-multi-dim-vals">${dims}</div>`;
+    row.querySelector('.vl-multi-dim-name').textContent = l.name;
+    row.onclick = () => {
+      viewer.selectedLayerId = l.id;
+      viewer.dirty = true;
+      syncViewerPanels();
+    };
+    box.appendChild(row);
+  }
 }
 
 function syncTransformInputs() {
   const l = viewer?.getSelectedLayer(); if (!l) return;
-  const b = viewer.getActiveBbox?.() || viewer.getLayerWorldBbox(l);
+  const b = viewer.getPrimaryEditBbox?.() || viewer.getLayerWorldBbox(l);
   const set = (id, v) => { const e = $(id); if (e && document.activeElement !== e) e.value = v; };
   $('vl-unit-lbl').textContent = viewer.unitLabel;
   if (b) ['x', 'y', 'z'].forEach((a, i) => set(`vl-dim-${a}`, ((b.max[i] - b.min[i]) * viewer.unitScale).toFixed(3)));
   set('vl-scale', Number(l.scale).toFixed(4).replace(/\.?0+$/, ''));
   ['x', 'y', 'z'].forEach((a, i) => { set(`vl-pos-${a}`, l.pos[i].toFixed(2)); set(`vl-rot-${a}`, l.rot[i].toFixed(1)); });
+  renderMultiSelectedDims();
 }
 
 async function loadMatCapsOnce(force = false) {
@@ -270,54 +353,54 @@ const viewerStem = () => (viewer?.getSelectedLayer()?.name || 'model').replace(/
 async function openIn3DViewer(primaryPath, comparePath = null, replace = true) {
   switchPage('viewer');
   const v = ensureViewer();
-  $('v-info-pill').textContent = `正在加载 ${primaryPath.split(/[\\/]/).pop()}...`;
+  $('v-info-pill').textContent = t('dyn.loadingModel', { name: primaryPath.split(/[\\/]/).pop() });
   try {
     if (comparePath) await v.openComparePair(primaryPath, comparePath, st.blender.path);
     else await v.addModel(primaryPath, st.blender.path, { replace, fit: replace || v.layers.length === 0 });
     if (v.layers.length >= 2) { $('v-layer-panel').classList.remove('hidden'); $('v-btn-layers').classList.add('active'); }
-  } catch (e) { $('v-info-pill').textContent = `加载失败: ${e}`; log(`3D 查看加载失败: ${e}`, 'err'); }
+  } catch (e) { $('v-info-pill').textContent = t('dyn.loadFail', { err: e }); log(`3D load failed: ${e}`, 'err'); }
 }
 
 async function doSaveSceneModels(selectedOnly = false) {
   const v = ensureViewer(), inputs = v.getLayerTransformInputs(selectedOnly);
-  if (!inputs.length) return ($('v-info-pill').textContent = '没有可保存的可见图层');
+  if (!inputs.length) return ($('v-info-pill').textContent = t('dyn.noVisSave'));
   const dir = viewerDir(), stem = viewerStem();
   const out = await save({
-    title: '保存修改后的 3D 模型', defaultPath: dir ? `${dir}\\${stem}_edited.stl` : `${stem}_edited.stl`,
-    filters: [{ name: 'Binary STL（极速）', extensions: ['stl'] }, { name: 'Wavefront OBJ', extensions: ['obj'] }, { name: 'GLB (glTF 2.0)', extensions: ['glb'] }],
+    title: t('v.saveScene'), defaultPath: dir ? `${dir}\\${stem}_edited.stl` : `${stem}_edited.stl`,
+    filters: [{ name: 'Binary STL', extensions: ['stl'] }, { name: 'Wavefront OBJ', extensions: ['obj'] }, { name: 'GLB (glTF 2.0)', extensions: ['glb'] }],
   });
   if (!out) return;
-  $('v-info-pill').textContent = '正在烘焙变换并保存模型...';
+  $('v-info-pill').textContent = t('dyn.savingScene');
   try {
     const r = await invoke('save_scene_models', { layers: inputs, outputPath: out, format: out.split('.').pop()?.toLowerCase() || 'stl' });
-    $('v-info-pill').textContent = `✓ 已保存 ${fmtN(r.triCount)} 面 (${fmtB(r.bytes)}, ${r.elapsedMs} ms)`;
-    log(`✓ 已保存 3D 模型: ${out} (${fmtB(r.bytes)}, ${r.elapsedMs} ms)`, 'ok');
-  } catch (e) { $('v-info-pill').textContent = `保存失败: ${e}`; }
+    $('v-info-pill').textContent = t('dyn.savedScene', { faces: fmtN(r.triCount), bytes: fmtB(r.bytes), ms: r.elapsedMs });
+    log(`✓ Saved 3D model: ${out} (${fmtB(r.bytes)}, ${r.elapsedMs} ms)`, 'ok');
+  } catch (e) { $('v-info-pill').textContent = t('dyn.saveFail', { err: e }); }
 }
 
 async function doExportImages(kind) {
   hideViewerPops();
-  const v = ensureViewer(); if (!v.getVisibleLayers().length) return ($('v-info-pill').textContent = '请先加载可见的 3D 模型');
+  const v = ensureViewer(); if (!v.getVisibleLayers().length) return ($('v-info-pill').textContent = t('dyn.needVisExport'));
   const dir = viewerDir(), stem = viewerStem(), drawGrid = $('v-exp-grid').checked;
   if (kind === 'single') {
-    const out = await save({ title: '导出当前视角超清图 (PNG)', defaultPath: dir ? `${dir}\\${stem}_shot.png` : `${stem}_shot.png`, filters: [{ name: 'PNG 图像', extensions: ['png'] }] });
+    const out = await save({ title: t('v.expSingle'), defaultPath: dir ? `${dir}\\${stem}_shot.png` : `${stem}_shot.png`, filters: [{ name: 'PNG Image', extensions: ['png'] }] });
     if (!out) return;
-    $('v-info-pill').textContent = '正在 4× MSAA 离屏渲染导出...';
-    try { const r = await v.exportCurrentShot(out, 2); $('v-info-pill').textContent = `✓ 已导出单图 (${fmtB(r.bytes)}, ${r.elapsedMs} ms)`; } catch (e) { $('v-info-pill').textContent = `导出失败: ${e}`; }
+    $('v-info-pill').textContent = t('dyn.exportingShot');
+    try { const r = await v.exportCurrentShot(out, 2); $('v-info-pill').textContent = t('dyn.exportedShot', { bytes: fmtB(r.bytes), ms: r.elapsedMs }); } catch (e) { $('v-info-pill').textContent = t('dyn.exportFail', { err: e }); }
     return;
   }
   const runTen = async (p50, sfx, fixed = null) => {
-    const out = fixed || await save({ title: p50 ? '导出 50mm 透视十视图 (9177×5162)' : '导出正交十视图 (9177×5162)', defaultPath: dir ? `${dir}\\${stem}_${sfx}.png` : `${stem}_${sfx}.png`, filters: [{ name: 'PNG 图像', extensions: ['png'] }] });
+    const out = fixed || await save({ title: p50 ? t('v.exp10Persp') : t('v.exp10Ortho'), defaultPath: dir ? `${dir}\\${stem}_${sfx}.png` : `${stem}_${sfx}.png`, filters: [{ name: 'PNG Image', extensions: ['png'] }] });
     if (!out) return null;
-    const r = await v.exportTenViews(out, { perspective50mm: p50, saveTiles: true, drawGrid, onStep: (i, t, n) => ($('v-info-pill').textContent = `极速渲染 ${p50 ? '50mm透视' : '正交'}十视图 [${i}/${t}] ${n}...`) });
-    $('v-info-pill').textContent = `✓ 已导出 9177×5162 + 10单图 (${fmtB(r.bytes)}, ${r.elapsedMs} ms)`;
+    const r = await v.exportTenViews(out, { perspective50mm: p50, saveTiles: true, drawGrid, onStep: (i, tot, n) => ($('v-info-pill').textContent = t('dyn.exportingTen', { mode: p50 ? t('dyn.mode50mm') : t('dyn.modeOrtho'), i, t: tot, name: n })) });
+    $('v-info-pill').textContent = t('dyn.exportedTen', { bytes: fmtB(r.bytes), ms: r.elapsedMs });
     return out;
   };
   try {
     if (kind === 'ortho') await runTen(false, '10views_ortho');
     else if (kind === '50mm') await runTen(true, '10views_50mm');
     else { const f = await runTen(false, '10views_ortho'); if (f) await runTen(true, '10views_50mm', f.replace(/\.png$/i, '_50mm.png').replace(/_10views_ortho_50mm\.png$/i, '_10views_50mm.png')); }
-  } catch (e) { $('v-info-pill').textContent = `十视图导出失败: ${e}`; }
+  } catch (e) { $('v-info-pill').textContent = t('dyn.exportTenFail', { err: e }); }
 }
 
 // ===== Decimation Queue =====
@@ -330,7 +413,7 @@ function updatePreview() {
 }
 function syncQueueCount() {
   const n = st.items.length, p = st.items.filter((x) => x.status !== 'done').length;
-  $('queue-count-label').textContent = !n ? '0 个模型' : !p ? `${n} 个模型（全部已完成）` : p < n ? `${n} 个模型（${p} 待精简）` : `${n} 个模型`;
+  $('queue-count-label').textContent = !n ? t('dyn.queue0') : !p ? t('dyn.queueAllDone', { n }) : p < n ? t('dyn.queuePending', { n, p }) : t('dyn.queueCount', { n });
 }
 function syncRow(it) {
   const tr = rows.get(it.id); if (!tr) return;
@@ -343,7 +426,7 @@ function syncRow(it) {
   c[3].textContent = it.origFaces != null && it.finalFaces != null ? `${fmtN(it.origFaces)} → ${fmtN(it.finalFaces)}` : '-';
   c[4].textContent = it.actualRatio != null ? Number(it.actualRatio).toFixed(2) : '-';
   c[5].innerHTML = it.savedPercent != null ? `<span class="badge-saved ${it.savedPercent < 0 ? 'badge-warn' : ''}">${it.savedPercent >= 0 ? '' : '+'}${Math.abs(it.savedPercent).toFixed(1)}%</span>` : '-';
-  c[6].textContent = it.info || (it.status === 'pending' ? '等待中' : ''); c[6].title = c[6].textContent;
+  c[6].textContent = it.info || (it.status === 'pending' ? t('dyn.waiting') : ''); c[6].title = c[6].textContent;
   c[6].className = it.status === 'error' ? 'info-error' : '';
 }
 function selectRow(id) { const p = selItem(); st.selectedId = id; if (p && p.id !== id) syncRow(p); if (selItem()) syncRow(selItem()); updateToolbar(); updatePreview(); }
@@ -356,8 +439,8 @@ function renderTable() {
     tr.innerHTML = '<td><div class="name-cell"><span class="status-dot"></span><div class="file-name-wrap"><div class="file-name-head"><span class="file-name-main"></span></div><span class="file-name-dir"></span></div></div></td><td></td><td><button type="button" class="target-pill"></button></td><td></td><td></td><td></td><td></td>';
     tr.children[0].title = it.isMerged ? `合并组 (${it.paths.length}):\n${it.paths.join('\n')}` : it.path;
     tr.querySelector('.file-name-main').textContent = it.name;
-    if (it.isMerged) { const b = document.createElement('span'); b.className = 'merge-badge'; b.textContent = `合并 ${it.paths.length} 个`; tr.querySelector('.file-name-head').appendChild(b); }
-    tr.querySelector('.file-name-dir').textContent = it.isMerged ? `${it.paths.length} 个源文件 · ${it.dir}` : it.dir;
+    if (it.isMerged) { const b = document.createElement('span'); b.className = 'merge-badge'; b.textContent = t('dyn.mergeBadge', { n: it.paths.length }); tr.querySelector('.file-name-head').appendChild(b); }
+    tr.querySelector('.file-name-dir').textContent = it.isMerged ? t('dyn.mergeDir', { n: it.paths.length, dir: it.dir }) : it.dir;
     tr.children[2].querySelector('.target-pill').onclick = (e) => { e.stopPropagation(); selectRow(it.id); if (!st.running) openCustomSizeModal(it); };
     tr.onclick = () => selectRow(it.id); tr.ondblclick = () => locate(it.outputPath || it.path);
     tr.oncontextmenu = (e) => {
@@ -380,7 +463,7 @@ function updateToolbar() {
   $('btn-remove').disabled = !s || st.running; $('btn-clear').disabled = !has || st.running;
   $('btn-add-files').disabled = $('btn-add-folder').disabled = st.running;
   $('btn-view-3d').disabled = !s; $('btn-preview-blender').disabled = !s || !st.blender.valid; $('btn-open-folder').disabled = !s;
-  $('btn-compress').classList.toggle('stop-mode', st.running); $('btn-compress-text').textContent = st.running ? '停止' : '精简';
+  $('btn-compress').classList.toggle('stop-mode', st.running); $('btn-compress-text').textContent = st.running ? t('dec.stop') : t('dec.start');
   $('btn-compress').disabled = st.running ? false : (!has || (run.length > 0 && !st.blender.valid && !canRunWithoutBlender(run)));
   syncQueueCount();
   st.items.forEach((it) => { const b = rows.get(it.id)?.children[2]?.querySelector('.target-pill'); if (b) b.disabled = st.running; });
@@ -388,7 +471,7 @@ function updateToolbar() {
 function setBlender(info) {
   st.blender = info;
   $('btn-blender-status').classList.toggle('ok', info.valid); $('btn-blender-status').classList.toggle('err', !info.valid);
-  $('blender-pill-text').textContent = info.valid ? (info.version || 'Blender 已就绪') : '未检测到 Blender';
+  $('blender-pill-text').textContent = info.valid ? (info.version || t('top.blenderReady')) : t('top.blenderMissing');
   $('btn-blender-status').title = info.valid ? info.path : (info.message || '');
   updateToolbar(); updateRenderFooter(); syncFbxUI();
 }
@@ -401,6 +484,10 @@ const collectCfg = () => ({
   same_dir: $('chk-same-dir').checked, custom_output_dir: $('inp-output-dir').value.trim(),
   format: $('sel-format').value, suffix: $('inp-suffix').value, theme: st.cfg.theme || 'light',
   auto_run: $('chk-auto-run').checked, viewer_bg: st.cfg.viewer_bg || 'white',
+  language: $('sel-language')?.value || st.cfg.language || 'zh-CN',
+  point_cloud_fx: $('chk-pc-fx') ? $('chk-pc-fx').checked : (st.cfg.point_cloud_fx !== false),
+  point_cloud_style: $('sel-pc-style')?.value || st.cfg.point_cloud_style || 'adaptive',
+  point_cloud_speed: $('sel-pc-speed')?.value || st.cfg.point_cloud_speed || 'standard',
   lan_worker_enabled: $('r-chk-lan-host').checked, lan_worker_pin: $('r-inp-host-pin').value.trim(),
   github_repo: ($('inp-github-repo')?.value ?? st.cfg.github_repo ?? '').trim(),
   hotkeys: { ...DEFAULT_HOTKEYS, ...(st.cfg.hotkeys || {}) },
@@ -422,33 +509,50 @@ const applyCfg = (c) => {
   $('sel-format').value = c.format || 'stl'; $('inp-suffix').value = c.suffix ?? '_lite'; $('chk-auto-run').checked = !!c.auto_run;
   $('r-chk-lan-host').checked = !!c.lan_worker_enabled; $('r-inp-host-pin').value = c.lan_worker_pin || '';
   if ($('inp-github-repo')) $('inp-github-repo').value = c.github_repo || '';
+  if ($('sel-language')) $('sel-language').value = c.language === 'en' ? 'en' : 'zh-CN';
+  if ($('chk-pc-fx')) $('chk-pc-fx').checked = c.point_cloud_fx !== false;
+  if ($('sel-pc-style')) $('sel-pc-style').value = c.point_cloud_style === 'night' ? 'night' : 'adaptive';
+  if ($('sel-pc-speed')) $('sel-pc-speed').value = ['fast', 'standard', 'cinematic'].includes(c.point_cloud_speed) ? c.point_cloud_speed : 'standard';
+  syncPcFxSubState();
   st.cfg.github_repo = c.github_repo || '';
+  st.cfg.language = c.language === 'en' ? 'en' : 'zh-CN';
+  st.cfg.point_cloud_fx = c.point_cloud_fx !== false;
+  st.cfg.point_cloud_style = c.point_cloud_style === 'night' ? 'night' : 'adaptive';
+  st.cfg.point_cloud_speed = ['fast', 'standard', 'cinematic'].includes(c.point_cloud_speed) ? c.point_cloud_speed : 'standard';
   st.cfg.hotkeys = { ...DEFAULT_HOTKEYS, ...(c.hotkeys || {}) }; setTheme(c.theme || 'light'); setViewerBg(c.viewer_bg || 'white');
+  syncPointCloudOptionsToViewer();
+  applyLanguage(st.cfg.language);
   syncHotkeyLabels(); syncUI(); updatePreview();
 };
 const previewItem = (it, out) => it && st.blender.valid && invoke('open_in_blender', {
   blenderPath: st.blender.path, targetPath: (out && it.outputPath) ? it.outputPath : it.path,
   targetPaths: (!out && it.isMerged) ? itemPaths(it) : null,
-}).catch((e) => log(`启动 Blender 失败: ${e}`, 'err'));
+}).catch((e) => log(`Blender launch failed: ${e}`, 'err'));
 
 function renderHotkeysEditor() {
   const box = $('hk-list'); box.innerHTML = '';
-  for (const [act, lbl] of HK_LABELS) {
-    const r = document.createElement('div'); r.className = 'hk-row'; r.innerHTML = `<span>${lbl}</span>`;
+  for (const act of HK_KEYS) {
+    const r = document.createElement('div'); r.className = 'hk-row'; r.innerHTML = `<span>${t(`hk.${act}`)}</span>`;
     const b = document.createElement('button'); b.type = 'button'; b.className = `hk-btn${st.recordingHk === act ? ' recording' : ''}`;
-    b.textContent = st.recordingHk === act ? '请按键...' : prettyKey(st.draftHotkeys[act] || DEFAULT_HOTKEYS[act]);
+    b.textContent = st.recordingHk === act ? t('dyn.pressKey') : prettyKey(st.draftHotkeys[act] || DEFAULT_HOTKEYS[act]);
     b.onclick = () => { st.recordingHk = st.recordingHk === act ? null : act; renderHotkeysEditor(); };
     r.appendChild(b); box.appendChild(r);
   }
 }
 async function openSettings() {
+  st.prevSettingsLang = st.cfg.language || 'zh-CN';
+  $('sel-language').value = st.prevSettingsLang;
+  $('chk-pc-fx').checked = st.cfg.point_cloud_fx !== false;
+  $('sel-pc-style').value = st.cfg.point_cloud_style || 'adaptive';
+  $('sel-pc-speed').value = st.cfg.point_cloud_speed || 'standard';
+  syncPcFxSubState();
   $('inp-blender-path').value = st.blender.path || st.cfg.blender_path || ''; $('inp-min-ratio').value = st.cfg.min_ratio ?? 0.005;
   $('inp-github-repo').value = st.cfg.github_repo || '';
   $('settings-cur-version').textContent = `v${APP_VERSION}`;
   $('settings-update-msg').textContent = st.updateInfo?.has_update
-    ? `✓ 发现新版本 ${formatVerTag(st.updateInfo.latest_version)}（点击顶栏胶囊或“检查更新”查看）`
-    : '启动时将自动静默检测 GitHub 最新 Release。';
-  $('settings-blender-msg').textContent = st.blender.valid ? `✓ 当前可用：${st.blender.version}` : (st.blender.message || '请指定 blender.exe');
+    ? t('dyn.updateFoundMsg', { ver: formatVerTag(st.updateInfo.latest_version) })
+    : t('dyn.updateAutoMsg');
+  $('settings-blender-msg').textContent = st.blender.valid ? `✓ ${st.blender.version}` : (st.blender.message || 'blender.exe');
   $('mcp-snippet-box').textContent = await invoke('get_mcp_config_snippet').catch(() => '');
   st.draftHotkeys = { ...DEFAULT_HOTKEYS, ...(st.cfg.hotkeys || {}) }; st.recordingHk = null; renderHotkeysEditor();
   $('modal-settings').classList.remove('hidden');
@@ -465,16 +569,16 @@ function openUpdateModal(info = st.updateInfo) {
   if (!info) return;
   $('upd-cur-ver').textContent = formatVerTag(info.current_version || APP_VERSION);
   $('upd-new-ver').textContent = formatVerTag(info.latest_version);
-  $('upd-asset-size').textContent = info.asset_size > 0 ? `安装包 ${fmtB(info.asset_size)}` : '';
+  $('upd-asset-size').textContent = info.asset_size > 0 ? t('dyn.updateAssetSize', { size: fmtB(info.asset_size) }) : '';
   $('upd-release-title').textContent = info.release_name || `MeshMate ${formatVerTag(info.latest_version)}`;
-  $('upd-release-notes').textContent = (info.release_notes || '').trim() || '暂无详细更新日志。';
+  $('upd-release-notes').textContent = (info.release_notes || '').trim() || t('dyn.updateNoNotes');
   const hasAsset = Boolean(info.download_url);
   $('upd-status-msg').textContent = hasAsset
-    ? `来源仓库：${info.repo || st.cfg.github_repo || 'GitHub Releases'} · 下载完成后将自动拉起安装向导`
-    : '该版本暂未附带 Windows 安装包 (.exe)，请稍后再试或前往 GitHub Release 页面下载。';
+    ? t('dyn.updateHasAsset', { repo: info.repo || st.cfg.github_repo || 'GitHub Releases' })
+    : t('dyn.updateNoAsset');
   const btn = $('btn-update-install');
   btn.disabled = !hasAsset || st.installingUpdate;
-  btn.textContent = st.installingUpdate ? '正在下载安装包...' : hasAsset ? '立即下载并更新' : '暂无可用安装包';
+  btn.textContent = st.installingUpdate ? t('dyn.updateDownloading') : hasAsset ? t('upd.install') : t('dyn.updateNoInstallerBtn');
   $('modal-update').classList.remove('hidden');
 }
 
@@ -483,8 +587,8 @@ async function checkAppUpdate({ silent = false, repoOverride = null } = {}) {
   st.checkingUpdate = true;
   const checkBtn = $('btn-check-update');
   const msgEl = $('settings-update-msg');
-  if (!silent && checkBtn) { checkBtn.disabled = true; checkBtn.textContent = '检测中...'; }
-  if (!silent && msgEl) msgEl.textContent = '正在连接 GitHub Releases 检测最新版本...';
+  if (!silent && checkBtn) { checkBtn.disabled = true; checkBtn.textContent = t('dyn.updateChecking'); }
+  if (!silent && msgEl) msgEl.textContent = t('dyn.updateCheckingMsg');
   try {
     const repo = repoOverride !== null ? repoOverride.trim() : null;
     const res = await invoke('check_app_update', { repo: repo || null });
@@ -496,19 +600,19 @@ async function checkAppUpdate({ silent = false, repoOverride = null } = {}) {
     const pill = $('btn-update-pill');
     if (res.has_update) {
       const verTag = formatVerTag(res.latest_version);
-      $('update-pill-text').textContent = `发现新版 ${verTag}`;
+      $('update-pill-text').textContent = t('dyn.updateFoundPill', { ver: verTag });
       pill?.classList.remove('hidden');
-      if (msgEl) msgEl.textContent = `✓ 发现新版本 ${verTag}（当前 v${res.current_version}）`;
+      if (msgEl) msgEl.textContent = t('dyn.updateFoundMsg', { ver: verTag });
       if (!silent) openUpdateModal(res);
     } else {
       pill?.classList.add('hidden');
-      if (!silent && msgEl) msgEl.textContent = `✓ 当前已是最新版本 (${formatVerTag(res.current_version)})`;
+      if (!silent && msgEl) msgEl.textContent = t('dyn.updateLatest', { ver: formatVerTag(res.current_version) });
     }
   } catch (e) {
     if (!silent && msgEl) msgEl.textContent = `✗ ${e}`;
   } finally {
     st.checkingUpdate = false;
-    if (checkBtn) { checkBtn.disabled = false; checkBtn.textContent = '检查更新'; }
+    if (checkBtn) { checkBtn.disabled = false; checkBtn.textContent = t('set.checkUpdate'); }
   }
 }
 
@@ -519,21 +623,21 @@ async function installAppUpdate() {
   const btn = $('btn-update-install');
   const laterBtn = $('btn-update-later');
   btn.disabled = true;
-  btn.textContent = '正在下载安装包...';
+  btn.textContent = t('dyn.updateDownloading');
   if (laterBtn) laterBtn.disabled = true;
-  $('upd-status-msg').textContent = `正在下载 ${info.asset_name || 'MeshMate-setup.exe'}，完成后自动拉起安装向导并退出当前应用...`;
+  $('upd-status-msg').textContent = `${t('dyn.updateDownloading')} ${info.asset_name || 'MeshMate-setup.exe'}`;
   try {
     await invoke('install_app_update', {
       downloadUrl: info.download_url,
       assetName: info.asset_name || 'MeshMate-setup.exe',
     });
-    $('upd-status-msg').textContent = '✓ 安装包已启动，正在关闭 MeshMate 以完成更新...';
+    $('upd-status-msg').textContent = t('dyn.updateLaunching');
   } catch (e) {
     st.installingUpdate = false;
     btn.disabled = false;
-    btn.textContent = '重试下载并更新';
+    btn.textContent = t('dyn.updateRetry');
     if (laterBtn) laterBtn.disabled = false;
-    $('upd-status-msg').textContent = `✗ 更新失败：${e}`;
+    $('upd-status-msg').textContent = `✗ ${e}`;
   }
 }
 function openCustomSizeModal(it) {
@@ -643,7 +747,7 @@ async function scanLanPeersSilent(showLog = false) {
   if (lanScanning) return;
   lanScanning = true;
   const btn = $('r-btn-scan-lan');
-  if (btn) btn.textContent = '扫描中...';
+  if (btn) btn.textContent = t('dyn.scanning');
   try {
     st.lanPeers = await invoke('scan_lan_peers');
     renderLanBar();
@@ -652,7 +756,7 @@ async function scanLanPeersSilent(showLog = false) {
     if (showLog) rLog(`扫描局域网失败: ${e}`, 'err');
   } finally {
     lanScanning = false;
-    if (btn) btn.textContent = '🔍 自动扫描';
+    $('r-btn-scan-lan').textContent = t('r.scanLan');
   }
 }
 function updateLanHostInfo() {
@@ -661,19 +765,19 @@ function updateLanHostInfo() {
   $('r-chk-lan-host').checked = s.enabled;
   const ipList = (s.local_ips || []).join(' / ') || '127.0.0.1';
   $('r-lan-self-info').textContent = s.enabled
-    ? `✓ 在线接收中 · ${ipList}:${s.tcp_port} · ${s.gpu_name}${s.has_pin ? ' · PIN保护' : ' · 免密直连'}`
-    : `未开启 · 本机局域网 IP: ${ipList} · 开启后同网段自动发现`;
+    ? t('dyn.lanOnline', { ips: ipList, port: s.tcp_port, gpu: s.gpu_name, auth: s.has_pin ? t('dyn.lanPin') : t('dyn.lanOpen') })
+    : t('dyn.lanOffline', { ips: ipList });
 }
 function renderLanBar() {
   const host = $('r-lan-nodes'); host.innerHTML = '';
-  const all = [{ node_id: 'local', hostname: '本机', gpu_name: st.lanSelf?.gpu_name || 'GPU', busy: false, has_pin: false }, ...st.lanPeers];
+  const all = [{ node_id: 'local', hostname: t('dyn.localHost'), gpu_name: st.lanSelf?.gpu_name || 'GPU', busy: false, has_pin: false }, ...st.lanPeers];
   for (const n of all) {
     const active = st.selectedNodes.has(n.node_id);
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `lan-chip${active ? ' active' : ''}${n.busy ? ' busy' : ''}`;
-    btn.title = n.node_id === 'local' ? '在本机渲染' : `${n.ip}:${n.tcp_port} · ${n.blender_version || 'Blender'}`;
-    btn.innerHTML = `<span class="lan-dot"></span><span>${n.hostname}${n.gpu_name ? ` · ${n.gpu_name}` : ''}${n.busy ? ' (忙)' : ''}${n.has_pin ? ' 🔒' : ''}</span>`;
+    btn.title = n.node_id === 'local' ? t('dyn.localHost') : `${n.ip}:${n.tcp_port} · ${n.blender_version || 'Blender'}`;
+    btn.innerHTML = `<span class="lan-dot"></span><span>${n.hostname}${n.gpu_name ? ` · ${n.gpu_name}` : ''}${n.busy ? ' (busy)' : ''}${n.has_pin ? ' 🔒' : ''}</span>`;
     btn.onclick = () => {
       if (st.renderRunning) return;
       if (st.selectedNodes.has(n.node_id)) { if (st.selectedNodes.size > 1) st.selectedNodes.delete(n.node_id); }
@@ -685,7 +789,7 @@ function renderLanBar() {
   const needPin = [...st.selectedNodes].some((id) => st.lanPeers.find((p) => p.node_id === id)?.has_pin);
   $('r-inp-target-pin').classList.toggle('hidden', !needPin);
   const cnt = st.selectedNodes.size, onlyLocal = cnt === 1 && st.selectedNodes.has('local');
-  $('r-lan-mode-pill').textContent = onlyLocal ? '本机单机' : cnt === 1 ? `远程：${st.lanPeers.find((p) => st.selectedNodes.has(p.node_id))?.hostname || '节点'}` : `⚡ ${cnt} 机并行拆帧`;
+  $('r-lan-mode-pill').textContent = onlyLocal ? t('dyn.localOnly') : cnt === 1 ? t('dyn.remoteNode', { name: st.lanPeers.find((p) => st.selectedNodes.has(p.node_id))?.hostname || 'Node' }) : t('dyn.multiPc', { n: cnt });
 }
 
 function syncRenderModeUI() {
@@ -709,13 +813,15 @@ function updateRenderFooter() {
   b.disabled = !st.renderRunning && (!tot || (!isViewer && !cams) || (!onlyRemote && !st.blender.valid));
   b.classList.toggle('danger', st.renderRunning);
   const nCnt = st.selectedNodes.size;
-  const modeTag = mode === 'gray_workbench' ? '灰模·原相机' : mode === 'gray_viewer' ? '灰模·3D直出' : '';
+  const modeTag = mode === 'gray_workbench' ? ' [Clay]' : mode === 'gray_viewer' ? ' [WebGL2]' : '';
   $('r-btn-start-txt').textContent = st.renderRunning
-    ? '停止渲染'
-    : isViewer ? `⚡ 3D查看器直出灰模 (${tot} 工程)`
-    : nCnt > 1 ? `⚡ ${nCnt}机并行${modeTag ? `·${modeTag}` : ''} (${cams} 机位)`
-    : `开始渲染${modeTag ? ` ${modeTag}` : '十视图'} (${cams} 机位)`;
-  $('r-footer-info').textContent = !tot ? '0 个 .blend 工程' : `${tot} 个工程 · ${isViewer ? '3D查看器可见网格直出' : `${cams} 机位 · 目标：${$('r-lan-mode-pill').textContent}`}`;
+    ? t('dyn.rStop')
+    : isViewer ? t('dyn.rStartViewer', { n: tot })
+    : nCnt > 1 ? t('dyn.rStartMulti', { n: nCnt, tag: modeTag, cams })
+    : t('dyn.rStartSingle', { tag: modeTag, cams });
+  $('r-footer-info').textContent = !tot
+    ? t('dyn.rFooter0')
+    : t('dyn.rFooter', { n: tot, detail: isViewer ? t('dyn.rFooterViewer') : t('dyn.rFooterCams', { cams, target: $('r-lan-mode-pill').textContent }) });
 }
 
 function renderBlendList() {
@@ -724,19 +830,19 @@ function renderBlendList() {
     const card = document.createElement('div'); card.className = `r-card ${it.status}`;
     const eng = it.engine === 'CYCLES' ? 'Cycles' : (it.engine?.includes('EEVEE') ? 'EEVEE' : (it.engine || 'Blender'));
     const fCnt = Math.max(1, (it.frameEnd ?? (it.frameStart + 9)) - it.frameStart + 1);
-    card.innerHTML = `<div class="r-card-top"><div class="r-card-title"><span class="r-card-name" title="${it.path}">${it.name}</span>${it.isTemplateModel ? `<span class="merge-badge" title="非 .blend 模型自动套用最新版 startup.blend 模板并临时适配拍摄尺寸">模板渲染</span>` : ''}</div>
-      <div class="r-card-meta"><span class="r-badge">${eng}</span><span class="r-badge" title="原画幅 ${it.resX}×${it.resY}，智能防裁切输出 ${it.smartResX || it.resX}×${it.smartResY || it.resY}">${it.resX}×${it.resY} → ${it.smartResX || it.resX}×${it.smartResY || it.resY}</span>${it.samples ? `<span class="r-badge">${it.samples} spp</span>` : ''}${it.maxBounces > 12 ? `<span class="r-badge" title="开启智能极速可自动收敛至 12 反弹大幅提速">反弹 ${it.maxBounces}</span>` : ''}${it.hasUnpacked ? `<span class="r-badge">含外链贴图</span>` : ''}<button class="vl-mini-btn r-send-dec" title="发送到「精简」页面">送去精简</button><button class="r-rm-btn" ${st.renderRunning ? 'disabled' : ''}>×</button></div></div>
+    card.innerHTML = `<div class="r-card-top"><div class="r-card-title"><span class="r-card-name" title="${it.path}">${it.name}</span>${it.isTemplateModel ? `<span class="merge-badge">${t('dyn.rTemplateBadge')}</span>` : ''}</div>
+      <div class="r-card-meta"><span class="r-badge">${eng}</span><span class="r-badge">${it.resX}×${it.resY} → ${it.smartResX || it.resX}×${it.smartResY || it.resY}</span>${it.samples ? `<span class="r-badge">${it.samples} spp</span>` : ''}${it.maxBounces > 12 ? `<span class="r-badge">B:${it.maxBounces}</span>` : ''}<button class="vl-mini-btn r-send-dec">${t('dyn.rSendDec')}</button><button class="r-rm-btn" ${st.renderRunning ? 'disabled' : ''}>×</button></div></div>
       <div class="r-card-dir">${it.dir}</div>`;
     card.querySelector('.r-rm-btn').onclick = () => { if (!st.renderRunning) { st.renderItems = st.renderItems.filter((x) => x.id !== it.id); renderBlendList(); } };
     card.querySelector('.r-send-dec').onclick = async () => { switchPage('decimate'); await addPaths([it.path]); };
 
     const row = document.createElement('div'); row.className = 'r-card-row';
     const cl = document.createElement('div'); cl.className = 'r-cam-list';
-    if (!it.cameras.length) cl.innerHTML = '<span class="r-card-dir">⚠ 未检测到摄像机</span>';
+    if (!it.cameras.length) cl.innerHTML = `<span class="r-card-dir">${t('dyn.rNoCam')}</span>`;
     else it.cameras.forEach((cam) => {
       const ck = it.selectedCams.includes(cam.name), ortho = cam.cam_type === 'ORTHO';
       const lb = document.createElement('label'); lb.className = `r-cam-chip${ck ? ' checked' : ''}`;
-      lb.innerHTML = `<input type="checkbox" ${ck ? 'checked' : ''} ${st.renderRunning ? 'disabled' : ''} /><span>${cam.name}</span><span class="r-cam-tag${ortho ? ' ortho' : ''}">${ortho ? '正交' : cam.cam_type === 'PANO' ? '全景' : `透视 ${cam.lens}mm`}</span>`;
+      lb.innerHTML = `<input type="checkbox" ${ck ? 'checked' : ''} ${st.renderRunning ? 'disabled' : ''} /><span>${cam.name}</span><span class="r-cam-tag${ortho ? ' ortho' : ''}">${ortho ? t('dyn.rOrtho') : cam.cam_type === 'PANO' ? t('dyn.rPano') : t('dyn.rPersp', { lens: cam.lens })}</span>`;
       lb.querySelector('input').onchange = (e) => {
         if (e.target.checked) { if (!it.selectedCams.includes(cam.name)) it.selectedCams.push(cam.name); }
         else it.selectedCams = it.selectedCams.filter((n) => n !== cam.name);
@@ -746,14 +852,14 @@ function renderBlendList() {
     });
     row.appendChild(cl);
     const fb = document.createElement('div'); fb.className = 'r-frame-box';
-    fb.innerHTML = `<span>帧</span><input class="r-f0" type="number" value="${it.frameStart}" ${st.renderRunning ? 'disabled' : ''} /><span>~</span><input class="r-f1" type="number" value="${it.frameEnd ?? (it.frameStart + 9)}" ${st.renderRunning ? 'disabled' : ''} /><span class="r-fend">(${fCnt}张${fCnt === 10 ? '·拼图' : '·仅单图'})</span>`;
+    fb.innerHTML = `<span>${t('dyn.rFrames')}</span><input class="r-f0" type="number" value="${it.frameStart}" ${st.renderRunning ? 'disabled' : ''} /><span>~</span><input class="r-f1" type="number" value="${it.frameEnd ?? (it.frameStart + 9)}" ${st.renderRunning ? 'disabled' : ''} /><span class="r-fend">${fCnt === 10 ? t('dyn.rFrameStitch', { n: fCnt }) : t('dyn.rFrameSingle', { n: fCnt })}</span>`;
     const syncF = () => {
       const f0 = parseInt(fb.querySelector('.r-f0').value, 10) || 1;
       let f1 = parseInt(fb.querySelector('.r-f1').value, 10);
       if (!Number.isFinite(f1) || f1 < f0) { f1 = f0; fb.querySelector('.r-f1').value = f1; }
       it.frameStart = f0; it.frameEnd = f1;
       const n = f1 - f0 + 1;
-      fb.querySelector('.r-fend').textContent = `(${n}张${n === 10 ? '·拼图' : '·仅单图'})`;
+      fb.querySelector('.r-fend').textContent = n === 10 ? t('dyn.rFrameStitch', { n }) : t('dyn.rFrameSingle', { n });
     };
     fb.querySelector('.r-f0').onchange = fb.querySelector('.r-f1').onchange = syncF;
     row.appendChild(fb); card.appendChild(row);
@@ -769,8 +875,8 @@ function renderBlendList() {
         const ch = document.createElement('div'); ch.className = 'r-out-chip';
         const isOnlyTiles = o.tiles_only || !o.sheet_path;
         ch.innerHTML = isOnlyTiles
-          ? `<span>✓ ${o.camera}${o.remote_host ? ` [${o.remote_host}]` : ''} (${o.frame_count || ''}张单图 · 不拼图)</span><button class="r-out-link" data-a="d">单图目录</button>`
-          : `<span>✓ ${o.camera}${o.remote_host ? ` [${o.remote_host}]` : ''} (${fmtB(o.bytes)} · 拼图 ${o.stitch_ms}ms)</span><button class="r-out-link" data-a="v">查看十视图</button><button class="r-out-link" data-a="d">单图目录</button>`;
+          ? `<span>✓ ${o.camera}${o.remote_host ? ` [${o.remote_host}]` : ''} ${t('dyn.rOnlyTiles', { n: o.frame_count || '' })}</span><button class="r-out-link" data-a="d">${t('dyn.rTilesDir')}</button>`
+          : `<span>✓ ${o.camera}${o.remote_host ? ` [${o.remote_host}]` : ''} (${fmtB(o.bytes)} · ${o.stitch_ms}ms)</span><button class="r-out-link" data-a="v">${t('dyn.rViewSheet')}</button><button class="r-out-link" data-a="d">${t('dyn.rTilesDir')}</button>`;
         const vb = ch.querySelector('[data-a="v"]');
         if (vb) vb.onclick = () => invoke('open_file_default', { path: o.sheet_path }).catch((e) => rLog(String(e), 'err'));
         ch.querySelector('[data-a="d"]').onclick = () => invoke('open_in_explorer', { path: o.tiles_dir }).catch((e) => rLog(String(e), 'err'));
@@ -830,6 +936,7 @@ function ensureGrayOffscreenViewer() {
   const hud = document.createElement('div');
   document.body.appendChild(c);
   grayOffscreenViewer = new Viewer3D(c, hud, {});
+  grayOffscreenViewer.setPointCloudOptions({ enabled: false });
   return grayOffscreenViewer;
 }
 
@@ -868,7 +975,7 @@ async function runGrayViewerRender(jobs) {
     try {
       job.progress = 12; job.progressText = '正在提取 .blend 视口可见网格...'; renderBlendList();
       rLog(`[${job.name}] 正在提取视口可见物体（自动跳过隐藏物体）...`);
-      await gv.addModel(job.path, st.blender.path, { replace: true, fit: true });
+      await gv.addModel(job.path, st.blender.path, { replace: true, fit: true, animateReveal: false });
       for (let pi = 0; pi < passes.length; pi++) {
         if (st.renderCancelViewer) break;
         const pass = passes[pi];
@@ -991,8 +1098,12 @@ function onBlendRenderEvent({ kind, item_id: id, payload: p }) {
 // ===== PAGE 4: Material Migration & FBX Bundle Exporter =====
 function syncFbxUI() {
   const f = st.fbx;
-  $('fbx-src-name').textContent = f.sourcePath ? f.sourcePath.split(/[\\/]/).pop() : '未选择';
+  $('fbx-src-name').textContent = f.sourcePath ? f.sourcePath.split(/[\\/]/).pop() : t('dyn.fbxUnselected');
   $('fbx-src-name').title = f.sourcePath || '';
+  if (!f.sourcePath) {
+    $('fbx-footer-status').textContent = t('dyn.fbxNoFile');
+    if (!f.preview && !f.busy) $('fbx-mat-list').innerHTML = `<div class="helper-note">${t('dyn.fbxDefaultHint')}</div>`;
+  }
   if (f.outDir) $('fbx-inp-out-dir').value = f.outDir;
   $('fbx-btn-clear').disabled = f.busy || !f.sourcePath;
   $('fbx-btn-preview').disabled = f.busy || !f.sourcePath || !st.blender.valid;
@@ -1009,8 +1120,8 @@ function setFbxSource(path) {
   const stem = path.split(/[\\/]/).pop().replace(/\.blend$/i, '');
   st.fbx = { sourcePath: path, outDir: dir, stem, preview: null, exportRes: null, busy: false };
   $('fbx-inp-out-dir').value = dir;
-  $('fbx-mat-list').innerHTML = '<div class="helper-note">已载入工程，请点击「1. 迁移材质并生成预览」查看材质迁移效果。</div>';
-  $('fbx-footer-status').textContent = `已就绪：${stem}.blend（请先生成材质预览图确认）`;
+  $('fbx-mat-list').innerHTML = `<div class="helper-note">${t('dyn.fbxLoadedHint')}</div>`;
+  $('fbx-footer-status').textContent = t('dyn.fbxReady', { stem });
   syncFbxUI();
 }
 
@@ -1019,8 +1130,8 @@ async function runFbxPreview() {
   if (!f.sourcePath || f.busy) return;
   if (!st.blender.valid) return openSettings();
   f.busy = true; f.exportRes = null;
-  $('fbx-loading-txt').textContent = '正在迁移自定义节点组至原理化 BSDF、应用修改器并用 EEVEE 生成 1024px 材质预览图...';
-  $('fbx-footer-status').textContent = '正在处理材质节点并渲染 EEVEE 预览图...';
+  $('fbx-loading-txt').textContent = t('dyn.fbxLoadingPrev');
+  $('fbx-footer-status').textContent = t('dyn.fbxLoadingPrev');
   syncFbxUI();
   try {
     const r = await invoke('preview_blend_for_fbx', { blenderPath: st.blender.path, blendPath: f.sourcePath });
@@ -1175,7 +1286,7 @@ function bindAllEvents() {
     const v = ensureViewer(); v.moldActive = false; $('v-btn-mold').classList.remove('active'); $('v-mold-bar').classList.add('hidden');
     v.displayMode = b.dataset.disp; v.dirty = true;
     $('v-pop-disp').querySelectorAll('[data-disp]').forEach((x) => x.classList.toggle('active', x === b));
-    $('v-btn-disp').textContent = `${b.dataset.disp === 'matcap' ? '快照' : b.textContent} ▾`;
+    $('v-btn-disp').textContent = b.dataset.disp === 'matcap' ? t('v.dispMenu') : `${b.textContent} ▾`;
   }));
   $('v-pop-bg').querySelectorAll('[data-bg]').forEach((b) => (b.onclick = () => { setViewerBg(b.dataset.bg); scheduleSave(); hideViewerPops(); }));
   $('v-btn-bbox').onclick = () => { const v = ensureViewer(); v.showBbox = !v.showBbox; v.dirty = true; $('v-btn-bbox').classList.toggle('active', v.showBbox); $('v-sel-unit').classList.toggle('hidden', !v.showBbox); };
@@ -1231,18 +1342,41 @@ function bindAllEvents() {
   $('inp-ratio').oninput = () => { $('rng-ratio').value = Math.max(0.01, Math.min(1, Number($('inp-ratio').value) || 0.5)).toFixed(2); scheduleSave(); };
   $('btn-pick-output-dir').onclick = async () => { const d = await open({ directory: true, title: '选择输出文件夹' }); if (d) { $('inp-output-dir').value = d; scheduleSave(); } };
   $('log-drawer-header').onclick = (e) => { if (e.target.id !== 'btn-clear-log') $('log-drawer').classList.toggle('collapsed'); };
-  $('btn-clear-log').onclick = () => { $('log-body').innerHTML = ''; $('log-live-status').textContent = '日志已清空'; };
+  $('btn-clear-log').onclick = () => { $('log-body').innerHTML = ''; $('log-live-status').textContent = t('dyn.logCleared'); };
   $('btn-summary-x').onclick = $('btn-summary-ok').onclick = () => $('modal-summary').classList.add('hidden');
   $('btn-summary-open').onclick = () => locate(st.lastOut);
-  $('btn-settings-x').onclick = $('btn-settings-cancel').onclick = () => { st.recordingHk = null; $('modal-settings').classList.add('hidden'); };
-  $('btn-copy-mcp').onclick = async () => { await navigator.clipboard.writeText($('mcp-snippet-box').textContent || '').catch(() => {}); $('btn-copy-mcp').textContent = '✓ 已复制'; setTimeout(() => ($('btn-copy-mcp').textContent = '复制 MCP 配置 JSON'), 1500); };
-  $('btn-browse-blender').onclick = async () => { const s = await open({ title: '选择 blender.exe', filters: [{ name: 'Blender', extensions: ['exe'] }] }); if (!s) return; $('inp-blender-path').value = s; const i = await invoke('validate_blender_path', { path: s }); $('settings-blender-msg').textContent = i.valid ? `✓ ${i.version}` : `✗ ${i.message}`; };
+  $('sel-language').onchange = () => applyLanguage($('sel-language').value);
+  $('chk-pc-fx').onchange = syncPcFxSubState;
+  const closeSettingsCancel = () => {
+    st.recordingHk = null;
+    if (st.prevSettingsLang && st.prevSettingsLang !== st.cfg.language) {
+      applyLanguage(st.prevSettingsLang);
+    }
+    st.prevSettingsLang = null;
+    $('modal-settings').classList.add('hidden');
+  };
+  $('btn-settings-x').onclick = $('btn-settings-cancel').onclick = closeSettingsCancel;
+  $('btn-copy-mcp').onclick = async () => { await navigator.clipboard.writeText($('mcp-snippet-box').textContent || '').catch(() => {}); $('btn-copy-mcp').textContent = t('dyn.copied'); setTimeout(() => ($('btn-copy-mcp').textContent = t('set.copyMcp')), 1500); };
+  $('btn-browse-blender').onclick = async () => { const s = await open({ title: 'Select blender.exe', filters: [{ name: 'Blender', extensions: ['exe'] }] }); if (!s) return; $('inp-blender-path').value = s; const i = await invoke('validate_blender_path', { path: s }); $('settings-blender-msg').textContent = i.valid ? `✓ ${i.version}` : `✗ ${i.message}`; };
   $('btn-autodetect-blender').onclick = async () => { const i = await invoke('detect_blender', { preferredPath: null }); if (i.valid) $('inp-blender-path').value = i.path; $('settings-blender-msg').textContent = i.valid ? `✓ ${i.version}` : `✗ ${i.message}`; };
   $('btn-settings-save').onclick = async () => {
     const p = $('inp-blender-path').value.trim();
     const prevRepo = st.cfg.github_repo || '';
     if (p) { const i = await invoke('validate_blender_path', { path: p }); setBlender(i); if (!i.valid) return ($('settings-blender-msg').textContent = `✗ ${i.message}`); }
-    st.cfg = { ...collectCfg(), blender_path: st.blender.path || p, github_repo: $('inp-github-repo').value.trim(), hotkeys: { ...st.draftHotkeys } }; syncHotkeyLabels();
+    st.cfg = {
+      ...collectCfg(),
+      blender_path: st.blender.path || p,
+      language: $('sel-language').value === 'en' ? 'en' : 'zh-CN',
+      point_cloud_fx: $('chk-pc-fx').checked,
+      point_cloud_style: $('sel-pc-style').value === 'night' ? 'night' : 'adaptive',
+      point_cloud_speed: ['fast', 'standard', 'cinematic'].includes($('sel-pc-speed').value) ? $('sel-pc-speed').value : 'standard',
+      github_repo: $('inp-github-repo').value.trim(),
+      hotkeys: { ...st.draftHotkeys },
+    };
+    st.prevSettingsLang = null;
+    syncPointCloudOptionsToViewer();
+    applyLanguage(st.cfg.language);
+    syncHotkeyLabels();
     await invoke('save_settings', { settings: st.cfg }).catch(() => {}); st.recordingHk = null; $('modal-settings').classList.add('hidden'); loadMatCapsOnce(true);
     if (st.cfg.github_repo && st.cfg.github_repo !== prevRepo) checkAppUpdate({ silent: true });
   };
@@ -1268,14 +1402,14 @@ function bindAllEvents() {
   $('r-chk-same-dir').onchange = () => { const d = $('r-chk-same-dir').checked; $('r-inp-out-dir').disabled = $('r-btn-pick-dir').disabled = d; };
   $('r-btn-pick-dir').onclick = async () => { const d = await open({ directory: true, title: '选择输出文件夹' }); if (d) $('r-inp-out-dir').value = d; };
   $('r-log-header').onclick = (e) => { if (e.target.id !== 'r-btn-clear-log') $('r-log-drawer').classList.toggle('collapsed'); };
-  $('r-btn-clear-log').onclick = () => { $('r-log-body').innerHTML = ''; $('r-log-status').textContent = '日志已清空'; };
+  $('r-btn-clear-log').onclick = () => { $('r-log-body').innerHTML = ''; $('r-log-status').textContent = t('dyn.logCleared'); };
   const pushLanHost = async () => { st.lanSelf = await invoke('set_lan_worker_config', { enabled: $('r-chk-lan-host').checked, pin: $('r-inp-host-pin').value.trim() }); updateLanHostInfo(); };
   $('r-chk-lan-host').onchange = $('r-inp-host-pin').onchange = pushLanHost;
   $('r-btn-copy-cli').onclick = async () => {
     const pin = $('r-inp-host-pin').value.trim();
     const cmd = `mesh-mate.exe --render-node${pin ? ` --pin ${pin}` : ''}`;
     await navigator.clipboard.writeText(cmd).catch(() => {});
-    $('r-btn-copy-cli').textContent = '✓ 已复制'; setTimeout(() => ($('r-btn-copy-cli').textContent = '无界面命令'), 1500);
+    $('r-btn-copy-cli').textContent = t('dyn.copied'); setTimeout(() => ($('r-btn-copy-cli').textContent = t('r.copyCli')), 1500);
   };
   $('r-btn-scan-lan').onclick = () => scanLanPeersSilent(true);
   $('lwb-stop').onclick = () => invoke('cancel_blend_render').catch((e) => rLog(String(e), 'err'));

@@ -13,42 +13,42 @@
       <div class="app-bar-left">
         <div class="brand-chip">
           <svg class="brand-svg" viewBox="0 0 28 28" fill="none"><rect width="28" height="28" rx="8" fill="url(#g1)"/><defs><linearGradient id="g1" x1="0" y1="0" x2="28" y2="28"><stop stop-color="#6366f1"/><stop offset="1" stop-color="#4338ca"/></linearGradient></defs><polygon points="14 5.5 21.5 9.8 21.5 18.2 14 22.5 6.5 18.2 6.5 9.8" fill="#FFF" fill-opacity=".18" stroke="#FFF" stroke-width="1.6" stroke-linejoin="round"/><path d="M14 14l7.5-4.2M14 14v8.5M14 14L6.5 9.8" stroke="#FFF" stroke-width="1.5" stroke-linejoin="round"/></svg>
-          <span class="brand-name">MeshMate</span><span class="brand-sub">模助</span>
+          <span class="brand-name">MeshMate</span><span class="brand-sub" data-i18n="brand.sub">模助</span>
         </div>
         <div class="m3-seg" role="tablist">
-          <button id="nav-viewer" class="m3-seg-btn active" data-page="viewer">3D 查看</button>
-          <button id="nav-decimate" class="m3-seg-btn" data-page="decimate">精简</button>
-          <button id="nav-render" class="m3-seg-btn" data-page="render">渲染</button>
-          <button id="nav-fbx" class="m3-seg-btn" data-page="fbx">转 FBX</button>
+          <button id="nav-viewer" class="m3-seg-btn active" data-page="viewer" data-i18n="nav.viewer">3D 查看</button>
+          <button id="nav-decimate" class="m3-seg-btn" data-page="decimate" data-i18n="nav.decimate">精简</button>
+          <button id="nav-render" class="m3-seg-btn" data-page="render" data-i18n="nav.render">渲染</button>
+          <button id="nav-fbx" class="m3-seg-btn" data-page="fbx" data-i18n="nav.fbx">转 FBX</button>
         </div>
       </div>
 
       <div class="app-bar-drag-spacer"></div>
 
       <div class="app-bar-right">
-        <button id="btn-update-pill" class="m3-update-pill hidden" title="发现新版本，点击查看更新日志并一键更新">
-          <span class="upd-arrow">⬆</span><span id="update-pill-text">发现新版</span>
+        <button id="btn-update-pill" class="m3-update-pill hidden" data-i18n-title="top.updatePillTitle" title="发现新版本，点击查看更新日志并一键更新">
+          <span class="upd-arrow">⬆</span><span id="update-pill-text" data-i18n="top.updatePill">发现新版</span>
         </button>
-        <button id="btn-blender-status" class="m3-pill-status" title="点击配置 Blender 路径">
-          <span class="pill-dot"></span><span id="blender-pill-text">检测 Blender 中...</span>
+        <button id="btn-blender-status" class="m3-pill-status" data-i18n-title="top.blenderTitle" title="点击配置 Blender 路径">
+          <span class="pill-dot"></span><span id="blender-pill-text" data-i18n="top.blenderDetecting">检测 Blender 中...</span>
         </button>
-        <button id="btn-theme" class="m3-icon-btn" title="切换浅色 / 深色主题">☀</button>
-        <button id="btn-settings" class="m3-icon-btn" title="设置 · 快捷键 · MCP">
+        <button id="btn-theme" class="m3-icon-btn" data-i18n-title="top.themeTitle" title="切换浅色 / 深色主题">☀</button>
+        <button id="btn-settings" class="m3-icon-btn" data-i18n-title="top.settingsTitle" title="设置 · 快捷键 · 语言 · MCP">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
         <span class="win-sep"></span>
         <!-- Integrated SanFrame-style Window Controls -->
         <div class="win-controls">
-          <button id="win-pin" class="win-btn" title="窗口置顶">
+          <button id="win-pin" class="win-btn" data-i18n-title="win.pin" title="窗口置顶">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M5 3h6M8 3v5M4.5 8h7M8 8v5.5"/></svg>
           </button>
-          <button id="win-min" class="win-btn" title="最小化">
+          <button id="win-min" class="win-btn" data-i18n-title="win.min" title="最小化">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3.5 8.5h9"/></svg>
           </button>
-          <button id="win-max" class="win-btn" title="最大化 / 还原">
+          <button id="win-max" class="win-btn" data-i18n-title="win.max" title="最大化 / 还原">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><rect x="3.5" y="3.5" width="9" height="9" rx="1.4"/></svg>
           </button>
-          <button id="win-close" class="win-btn win-close" title="关闭">
+          <button id="win-close" class="win-btn win-close" data-i18n-title="win.close" title="关闭">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/></svg>
           </button>
         </div>
@@ -59,13 +59,13 @@
     <div id="lan-worker-banner" class="lan-worker-banner hidden">
       <div class="lwb-left">
         <span class="lwb-pulse"></span>
-        <strong id="lwb-title">正在接收局域网渲染任务...</strong>
+        <strong id="lwb-title" data-i18n="lwb.receiving">正在接收局域网渲染任务...</strong>
         <span id="lwb-msg" class="lwb-msg"></span>
       </div>
       <div class="lwb-right">
         <div class="lwb-bar"><div id="lwb-fill" class="lwb-fill" style="width:0%"></div></div>
         <span id="lwb-pct" class="lwb-pct">0%</span>
-        <button id="lwb-stop" type="button" class="vl-mini-btn danger-mini">停止代渲</button>
+        <button id="lwb-stop" type="button" class="vl-mini-btn danger-mini" data-i18n="lwb.stop">停止代渲</button>
       </div>
     </div>
 
@@ -73,30 +73,30 @@
     <div id="page-decimate" class="page">
       <div class="sub-toolbar">
         <div class="tb-group">
-          <button id="btn-add-files" class="m3-tonal-btn" title="添加 3D 模型文件">
+          <button id="btn-add-files" class="m3-tonal-btn" data-i18n-title="dec.addFilesTitle" title="添加 3D 模型文件">
             <svg class="tb-icon c-green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9.5" fill="currentColor" fill-opacity=".14"/><path d="M12 8v8M8 12h8"/></svg>
-            <span>添加文件</span>
+            <span data-i18n="dec.addFiles">添加文件</span>
           </button>
-          <button id="btn-add-folder" class="m3-tonal-btn" title="添加文件夹（递归扫描）">
+          <button id="btn-add-folder" class="m3-tonal-btn" data-i18n-title="dec.addFolderTitle" title="添加文件夹（递归扫描）">
             <svg class="tb-icon c-teal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.8l2 2.2H19.5A1.5 1.5 0 0 1 21 8.7v8.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5V6.5z" fill="currentColor" fill-opacity=".14"/></svg>
-            <span>添加文件夹</span>
+            <span data-i18n="dec.addFolder">添加文件夹</span>
           </button>
           <span class="tb-sep"></span>
-          <button id="btn-remove" class="m3-ghost-btn" title="移除选中项 (Delete)" disabled>移除</button>
-          <button id="btn-clear" class="m3-ghost-btn danger-ghost" title="清空列表" disabled>清空</button>
+          <button id="btn-remove" class="m3-ghost-btn" data-i18n="dec.remove" data-i18n-title="dec.removeTitle" title="移除选中项 (Delete)" disabled>移除</button>
+          <button id="btn-clear" class="m3-ghost-btn danger-ghost" data-i18n="dec.clear" data-i18n-title="dec.clearTitle" title="清空列表" disabled>清空</button>
           <span class="tb-sep"></span>
-          <button id="btn-view-3d" class="m3-tonal-btn accent-tonal" title="在内置 3D 查看器中打开" disabled>
+          <button id="btn-view-3d" class="m3-tonal-btn accent-tonal" data-i18n-title="dec.view3dTitle" title="在内置 3D 查看器中打开" disabled>
             <svg class="tb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><polygon points="12 3 20.5 7.8 20.5 16.2 12 21 3.5 16.2 3.5 7.8" fill="currentColor" fill-opacity=".14"/><path d="M12 12l8.5-4.2M12 12v9M12 12L3.5 7.8"/></svg>
-            <span>3D 查看</span>
+            <span data-i18n="dec.view3d">3D 查看</span>
           </button>
-          <button id="btn-preview-blender" class="m3-ghost-btn" title="用 Blender 无黑框预览" disabled>Blender 预览</button>
-          <button id="btn-open-folder" class="m3-ghost-btn" title="在资源管理器中定位文件" disabled>定位文件</button>
+          <button id="btn-preview-blender" class="m3-ghost-btn" data-i18n="dec.previewBlender" data-i18n-title="dec.previewBlenderTitle" title="用 Blender 无黑框预览" disabled>Blender 预览</button>
+          <button id="btn-open-folder" class="m3-ghost-btn" data-i18n="dec.locate" data-i18n-title="dec.locateTitle" title="在资源管理器中定位文件" disabled>定位文件</button>
         </div>
 
-        <label class="m3-switch" title="开启后拖入或添加模型自动开始精简">
+        <label class="m3-switch" data-i18n-title="dec.autoRunTitle" title="开启后拖入或添加模型自动开始精简">
           <input id="chk-auto-run" type="checkbox" />
           <span class="m3-switch-track"><span class="m3-switch-thumb"></span></span>
-          <span>拖入自动精简</span>
+          <span data-i18n="dec.autoRun">拖入自动精简</span>
         </label>
       </div>
 
@@ -106,23 +106,28 @@
             <div id="drop-overlay" class="drop-overlay hidden">
               <div class="drop-overlay-card">
                 <div class="drop-icon">⬇</div>
-                <div class="drop-title">松开鼠标添加到精简队列</div>
-                <div class="drop-sub">零拷贝读取原路径，绝不改动源文件</div>
+                <div class="drop-title" data-i18n="dec.dropTitle">松开鼠标添加到精简队列</div>
+                <div class="drop-sub" data-i18n="dec.dropSub">零拷贝读取原路径，绝不改动源文件</div>
               </div>
             </div>
             <table class="file-table">
               <thead>
                 <tr>
-                  <th class="col-name">名称</th><th class="col-size">大小</th><th class="col-target">目标</th>
-                  <th class="col-faces">面数</th><th class="col-ratio">比率</th><th class="col-saved">已节省</th><th class="col-info">信息</th>
+                  <th class="col-name" data-i18n="dec.colName">名称</th>
+                  <th class="col-size" data-i18n="dec.colSize">大小</th>
+                  <th class="col-target" data-i18n="dec.colTarget">目标</th>
+                  <th class="col-faces" data-i18n="dec.colFaces">面数</th>
+                  <th class="col-ratio" data-i18n="dec.colRatio">比率</th>
+                  <th class="col-saved" data-i18n="dec.colSaved">已节省</th>
+                  <th class="col-info" data-i18n="dec.colInfo">信息</th>
                 </tr>
               </thead>
               <tbody id="file-tbody"></tbody>
             </table>
             <div id="empty-state" class="empty-state">
               <svg class="empty-cube" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><polygon points="24 5 41 14.5 41 33.5 24 43 7 33.5 7 14.5" fill="currentColor" fill-opacity=".06"/><path d="M24 24l17-9.5M24 24v19M24 24L7 14.5"/><path d="M15.5 9.75L32.5 19.25M32.5 9.75L15.5 19.25" stroke-dasharray="2.5 2.5" opacity=".45"/></svg>
-              <div class="empty-title">将 3D 模型文件或文件夹拖放到此处</div>
-              <div class="empty-sub">支持 STL · OBJ · GLB · 3MF · FBX · PLY · USD · ABC · BLEND（STEP/IGES 可在「3D 查看」页打开）</div>
+              <div class="empty-title" data-i18n="dec.emptyTitle">将 3D 模型文件或文件夹拖放到此处</div>
+              <div class="empty-sub" data-i18n="dec.emptySub">支持 STL · OBJ · GLB · 3MF · FBX · PLY · USD · ABC · BLEND（STEP/IGES 可在「3D 查看」页打开）</div>
             </div>
           </div>
           <div class="queue-footer">
@@ -134,7 +139,7 @@
               </div>
               <button id="btn-compress" class="m3-filled-btn" disabled>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="btn-svg"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 19h16"/></svg>
-                <span id="btn-compress-text">精简</span>
+                <span id="btn-compress-text" data-i18n="dec.start">精简</span>
               </button>
             </div>
           </div>
@@ -142,17 +147,20 @@
 
         <aside class="sidebar">
           <div class="tabs-header">
-            <button class="tab-btn active" data-tab="decimate">精简选项</button>
-            <button class="tab-btn" data-tab="output">输出</button>
+            <button class="tab-btn active" data-tab="decimate" data-i18n="dec.tabOptions">精简选项</button>
+            <button class="tab-btn" data-tab="output" data-i18n="dec.tabOutput">输出</button>
           </div>
           <div id="tab-decimate" class="tab-panel active">
             <div class="form-row">
-              <label for="sel-mode">模式</label>
-              <select id="sel-mode" class="m3-select"><option value="size">目标文件大小</option><option value="ratio">塌陷比率</option></select>
+              <label for="sel-mode" data-i18n="dec.mode">模式</label>
+              <select id="sel-mode" class="m3-select">
+                <option value="size" data-i18n="dec.modeSize">目标文件大小</option>
+                <option value="ratio" data-i18n="dec.modeRatio">塌陷比率</option>
+              </select>
             </div>
             <hr class="divider" />
             <div id="panel-mode-size" class="mode-section">
-              <div class="section-title">默认目标文件大小</div>
+              <div class="section-title" data-i18n="dec.defaultSize">默认目标文件大小</div>
               <div class="size-input-row">
                 <input id="inp-target-value" type="number" class="m3-input" min="0.1" max="10000" step="1" value="50" />
                 <select id="sel-target-unit" class="m3-select unit-select"><option value="MB" selected>MB</option><option value="KB">KB</option></select>
@@ -162,11 +170,11 @@
                 <button type="button" class="m3-chip" data-size="70" data-unit="MB">70 MB</button>
                 <button type="button" class="m3-chip" data-size="100" data-unit="MB">100 MB</button>
               </div>
-              <p class="helper-note">Binary STL 原生 Rust 单轮直出，其余格式单会话逼近 ≤ 目标大小。</p>
+              <p class="helper-note" data-i18n="dec.sizeNote">Binary STL 原生 Rust 单轮直出，其余格式单会话逼近 ≤ 目标大小。</p>
             </div>
             <div id="panel-mode-ratio" class="mode-section hidden">
               <div class="form-row">
-                <label for="inp-ratio">塌陷比率</label>
+                <label for="inp-ratio" data-i18n="dec.ratioLabel">塌陷比率</label>
                 <input id="inp-ratio" type="number" class="m3-input narrow-input" min="0.01" max="1.00" step="0.05" value="0.50" />
               </div>
               <div class="slider-wrap">
@@ -175,47 +183,47 @@
               </div>
             </div>
             <hr class="divider" />
-            <div class="section-title">物体结构</div>
-            <label class="radio-card"><input type="radio" name="structure" value="join" checked /><div><div class="radio-title">合并为单一网格（Join）</div><div class="radio-desc">纯合并（非布尔/非重拓扑），全局误差最优</div></div></label>
-            <label class="radio-card"><input type="radio" name="structure" value="parts" /><div><div class="radio-title">分部件导出到文件夹</div><div class="radio-desc">保留原名自动建子目录，按整体总大小控制</div></div></label>
+            <div class="section-title" data-i18n="dec.structure">物体结构</div>
+            <label class="radio-card"><input type="radio" name="structure" value="join" checked /><div><div class="radio-title" data-i18n="dec.structJoin">合并为单一网格（Join）</div><div class="radio-desc" data-i18n="dec.structJoinDesc">纯合并（非布尔/非重拓扑），全局误差最优</div></div></label>
+            <label class="radio-card"><input type="radio" name="structure" value="parts" /><div><div class="radio-title" data-i18n="dec.structParts">分部件导出到文件夹</div><div class="radio-desc" data-i18n="dec.structPartsDesc">保留原名自动建子目录，按整体总大小控制</div></div></label>
             <div id="parts-extra" class="sub-box hidden">
               <div class="form-row compact">
-                <label for="inp-min-part-faces">小零件跳过阈值（面）</label>
+                <label for="inp-min-part-faces" data-i18n="dec.minPartFaces">小零件跳过阈值（面）</label>
                 <input id="inp-min-part-faces" type="number" class="m3-input narrow-input" min="0" max="50000" step="50" value="200" />
               </div>
             </div>
           </div>
 
           <div id="tab-output" class="tab-panel">
-            <div class="section-title">输出位置</div>
-            <label class="checkbox-row"><input id="chk-same-dir" type="checkbox" checked /><span>保存到原文件同目录</span></label>
+            <div class="section-title" data-i18n="dec.outputLoc">输出位置</div>
+            <label class="checkbox-row"><input id="chk-same-dir" type="checkbox" checked /><span data-i18n="dec.sameDir">保存到原文件同目录</span></label>
             <div id="custom-dir-row" class="dir-picker-row disabled">
-              <input id="inp-output-dir" type="text" class="m3-input" placeholder="选择自定义输出文件夹..." readonly />
-              <button id="btn-pick-output-dir" type="button" class="m3-outline-btn" disabled>浏览</button>
+              <input id="inp-output-dir" type="text" class="m3-input" data-i18n-ph="dec.customDirPh" placeholder="选择自定义输出文件夹..." readonly />
+              <button id="btn-pick-output-dir" type="button" class="m3-outline-btn" data-i18n="dec.browse" disabled>浏览</button>
             </div>
             <hr class="divider" />
             <div class="form-row">
-              <label for="sel-format">格式</label>
+              <label for="sel-format" data-i18n="dec.format">格式</label>
               <select id="sel-format" class="m3-select">
-                <option value="same">和输入保持一致</option><option value="stl" selected>STL</option>
+                <option value="same" data-i18n="dec.fmtSame">和输入保持一致</option><option value="stl" selected>STL</option>
                 <option value="obj">OBJ</option><option value="glb">GLB</option><option value="fbx">FBX</option>
                 <option value="ply">PLY</option><option value="usd">USD</option><option value="abc">ABC</option><option value="blend">BLEND</option>
               </select>
             </div>
             <div class="field-stack">
-              <label for="inp-suffix">后缀</label>
-              <input id="inp-suffix" type="text" class="m3-input" value="_lite" placeholder="留空不加后缀（撞名自动 _1）" />
-              <p class="helper-note">支持 <code>{size}</code>、<code>{ratio}</code>，绝不覆盖原文件。</p>
+              <label for="inp-suffix" data-i18n="dec.suffix">后缀</label>
+              <input id="inp-suffix" type="text" class="m3-input" value="_lite" data-i18n-ph="dec.suffixPh" placeholder="留空不加后缀（撞名自动 _1）" />
+              <p class="helper-note" data-i18n-html="dec.suffixNote">支持 <code>{size}</code>、<code>{ratio}</code>，绝不覆盖原文件。</p>
             </div>
-            <div class="preview-name-box"><span class="preview-name-label">导出命名预览</span><code id="output-name-preview">model_lite.stl</code></div>
+            <div class="preview-name-box"><span class="preview-name-label" data-i18n="dec.previewName">导出命名预览</span><code id="output-name-preview">model_lite.stl</code></div>
           </div>
         </aside>
       </main>
 
       <section id="log-drawer" class="log-drawer collapsed">
         <div id="log-drawer-header" class="log-header">
-          <div class="log-header-left"><span id="log-chevron" class="chevron">▸</span><span class="log-title">执行日志</span><span id="log-live-status" class="log-live-status">就绪 — 拖入 3D 模型即可开始</span></div>
-          <button id="btn-clear-log" type="button" class="btn-link">清空日志</button>
+          <div class="log-header-left"><span id="log-chevron" class="chevron">▸</span><span class="log-title" data-i18n="dec.logTitle">执行日志</span><span id="log-live-status" class="log-live-status" data-i18n="dec.logReady">就绪 — 拖入 3D 模型即可开始</span></div>
+          <button id="btn-clear-log" type="button" class="btn-link" data-i18n="dec.clearLog">清空日志</button>
         </div>
         <div id="log-body" class="log-body"></div>
       </section>
@@ -229,149 +237,149 @@
       <div id="viewer-drop-overlay" class="drop-overlay hidden">
         <div class="drop-overlay-card">
           <div class="drop-icon">⬇</div>
-          <div class="drop-title">松开鼠标添加到 3D 场景</div>
-          <div class="drop-sub">支持多模型同屏查看 · STL / OBJ / GLB / 3MF / STEP / IGES / FBX / BLEND</div>
+          <div class="drop-title" data-i18n="v.dropTitle">松开鼠标添加到 3D 场景</div>
+          <div class="drop-sub" data-i18n="v.dropSub">支持多模型同屏查看 · STL / OBJ / GLB / 3MF / STEP / IGES / FBX / BLEND</div>
         </div>
       </div>
 
       <div id="viewer-empty" class="viewer-empty">
         <div class="viewer-empty-card">
           <svg class="empty-cube" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><polygon points="24 5 41 14.5 41 33.5 24 43 7 33.5 7 14.5" fill="currentColor" fill-opacity=".08"/><path d="M24 24l17-9.5M24 24v19M24 24L7 14.5"/></svg>
-          <div class="empty-title">拖入一个或多个 3D 模型，或点击左上角「打开」查看</div>
-          <div class="empty-sub">纯白画布 · Z-MatCap Gray · 原生 WebGL2 + Rust BVH · 9177×5162 极速十视图</div>
+          <div class="empty-title" data-i18n="v.emptyTitle">拖入一个或多个 3D 模型，或点击左上角「打开」查看</div>
+          <div class="empty-sub" data-i18n="v.emptySub">纯白画布 · Z-MatCap Gray · 原生 WebGL2 + Rust BVH · 9177×5162 极速十视图</div>
         </div>
       </div>
 
-      <!-- Top Floating Luminous Glass Toolbar (Left: Open+Layers+Blender Tools | Center: Tools | Right: View+MatCap+Bg+N) -->
+      <!-- Top Floating Luminous Glass Toolbar -->
       <div class="v-float-bar">
         <div class="v-dock-pill v-dock-left">
           <div class="v-pop-wrap">
-            <button id="v-btn-open-menu" class="v-btn" title="打开、追加或保存场景模型">打开 ▾</button>
+            <button id="v-btn-open-menu" class="v-btn" data-i18n="v.openMenu" data-i18n-title="v.openMenuTitle" title="打开、追加或保存场景模型">打开 ▾</button>
             <div id="v-pop-open" class="v-popover hidden">
-              <button id="v-act-open-replace" class="v-pop-item">打开模型（替换场景）</button>
-              <button id="v-act-add-models" class="v-pop-item">添加更多模型到场景...</button>
+              <button id="v-act-open-replace" class="v-pop-item" data-i18n="v.openReplace">打开模型（替换场景）</button>
+              <button id="v-act-add-models" class="v-pop-item" data-i18n="v.addModels">添加更多模型到场景...</button>
               <div class="ctx-sep"></div>
-              <button id="v-act-save-scene" class="v-pop-item">保存修改后的模型...</button>
+              <button id="v-act-save-scene" class="v-pop-item" data-i18n="v.saveScene">保存修改后的模型...</button>
             </div>
           </div>
-          <button id="v-btn-layers" class="v-btn" title="显示 / 隐藏场景图层列表">图层</button>
+          <button id="v-btn-layers" class="v-btn" data-i18n="v.layers" data-i18n-title="v.layersTitle" title="显示 / 隐藏场景图层列表">图层</button>
           <span class="v-sep"></span>
           <!-- Blender-style Interactive Gizmo Tool Buttons -->
-          <div class="v-tool-group" role="group" aria-label="变换控制器">
-            <button id="v-tool-select" class="v-tool-btn active" data-tool="select" title="选择（点击模型选中图层）">
+          <div class="v-tool-group" role="group" aria-label="Transform Tools">
+            <button id="v-tool-select" class="v-tool-btn active" data-tool="select" data-i18n-title="v.toolSelect" title="选择（点击模型选中图层）">
               <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round"><path d="M4.2 2.8l9.6 6.2-4.4 1.1-1.6 4.2-3.6-11.5z" fill="currentColor" fill-opacity=".16"/></svg>
             </button>
-            <button id="v-tool-move" class="v-tool-btn" data-tool="move" title="移动控制器 (G)">
+            <button id="v-tool-move" class="v-tool-btn" data-tool="move" data-i18n-title="v.toolMove" title="移动控制器 (G)">
               <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2.5v13M2.5 9h13M6.8 4.7L9 2.5l2.2 2.2M6.8 13.3L9 15.5l2.2-2.2M4.7 6.8L2.5 9l2.2 2.2M13.3 6.8L15.5 9l-2.2 2.2"/></svg>
             </button>
-            <button id="v-tool-rotate" class="v-tool-btn" data-tool="rotate" title="旋转控制器 (R)">
+            <button id="v-tool-rotate" class="v-tool-btn" data-tool="rotate" data-i18n-title="v.toolRotate" title="旋转控制器 (R)">
               <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"><path d="M14.2 6.5A5.8 5.8 0 1 0 14.5 11"/><path d="M11.6 6.4h2.9V3.5"/></svg>
             </button>
-            <button id="v-tool-scale" class="v-tool-btn" data-tool="scale" title="等比缩放控制器 (S)">
+            <button id="v-tool-scale" class="v-tool-btn" data-tool="scale" data-i18n-title="v.toolScale" title="等比缩放控制器 (S)">
               <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="7" height="7" rx="1.2" fill="currentColor" fill-opacity=".12"/><path d="M9.5 8.5l5-5M11.2 3.5h3.3v3.3"/></svg>
             </button>
-            <button id="v-tool-transform" class="v-tool-btn" data-tool="transform" title="复合变换控制器（移动+旋转+缩放）">
+            <button id="v-tool-transform" class="v-tool-btn" data-tool="transform" data-i18n-title="v.toolTransform" title="复合变换控制器（移动+旋转+缩放）">
               <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="4.3" stroke-dasharray="2.4 2"/><path d="M9 2.3v2.5M9 13.2v2.5M2.3 9h2.5M13.2 9h2.5"/><circle cx="9" cy="9" r="1.4" fill="currentColor"/></svg>
             </button>
             <span class="v-sep"></span>
-            <button id="v-btn-reset-xform" class="v-btn v-reset-btn" title="变换位置/旋转/缩放全部清零（支持 Ctrl+Z 撤回）">↺ 归零</button>
+            <button id="v-btn-reset-xform" class="v-btn v-reset-btn" data-i18n="v.resetXform" data-i18n-title="v.resetXformTitle" title="变换位置/旋转/缩放全部清零（支持 Ctrl+Z 撤回）">↺ 归零</button>
           </div>
         </div>
 
         <div class="v-dock-pill v-dock-center">
-          <button id="v-btn-bbox" class="v-btn active" title="显示 3D 零件尺寸包围盒（集合内合算，独立图层单算）">尺寸</button>
-          <select id="v-sel-unit" class="v-unit-sel" title="显示单位"><option value="mm" selected>mm</option><option value="cm">cm</option><option value="m">m</option></select>
+          <button id="v-btn-bbox" class="v-btn active" data-i18n="v.bbox" data-i18n-title="v.bboxTitle" title="显示 3D 零件尺寸包围盒（集合内合算，独立多选各自显示）">尺寸</button>
+          <select id="v-sel-unit" class="v-unit-sel" data-i18n-title="v.unitTitle" title="显示单位"><option value="mm" selected>mm</option><option value="cm">cm</option><option value="m">m</option></select>
           <span class="v-sep"></span>
 
-          <button id="v-btn-measure" class="v-btn" title="点到点测距（Ctrl+Z 撤回）">测距</button>
-          <button id="v-btn-measure-undo" class="v-btn hidden" title="撤回上一步 (Ctrl+Z)">撤回</button>
-          <button id="v-btn-measure-clear" class="v-btn hidden" title="清除全部测距">清除</button>
+          <button id="v-btn-measure" class="v-btn" data-i18n="v.measure" data-i18n-title="v.measureTitle" title="点到点测距（Ctrl+Z 撤回）">测距</button>
+          <button id="v-btn-measure-undo" class="v-btn hidden" data-i18n="v.undo" data-i18n-title="v.undoTitle" title="撤回上一步 (Ctrl+Z)">撤回</button>
+          <button id="v-btn-measure-clear" class="v-btn hidden" data-i18n="v.clear" data-i18n-title="v.clearTitle" title="清除全部测距">清除</button>
 
-          <button id="v-btn-mold" class="v-btn" title="MoldCheck Pro 出模拔模角与真倒扣">出模</button>
-          <button id="v-act-send-queue" class="v-btn" title="将当前模型送入精简队列">精简</button>
+          <button id="v-btn-mold" class="v-btn" data-i18n="v.mold" data-i18n-title="v.moldTitle" title="MoldCheck Pro 出模拔模角与真倒扣">出模</button>
+          <button id="v-act-send-queue" class="v-btn" data-i18n="v.sendDecimate" data-i18n-title="v.sendDecimateTitle" title="将当前模型送入精简队列">精简</button>
 
           <div class="v-pop-wrap">
-            <button id="v-btn-export-img" class="v-btn accent-vbtn" title="灰模极速出图或发送到渲染页面">渲染 ▾</button>
+            <button id="v-btn-export-img" class="v-btn accent-vbtn" data-i18n="v.renderMenu" data-i18n-title="v.renderMenuTitle" title="灰模极速出图或发送到渲染页面">渲染 ▾</button>
             <div id="v-pop-export" class="v-popover v-pop-export hidden">
-              <div class="v-pop-title" style="padding:2px 8px 0">灰模极速出图</div>
-              <button id="v-exp-single" class="v-pop-item">当前视角超清图 <span>PNG</span></button>
-              <button id="v-exp-10-ortho" class="v-pop-item">10单图 + 正交十视图 <span>9177×5162</span></button>
-              <button id="v-exp-10-50mm" class="v-pop-item">10单图 + 透视十视图 (50mm) <span>9177×5162</span></button>
-              <button id="v-exp-10-both" class="v-pop-item">正交 + 透视 <span>2×11张</span></button>
-              <label class="v-pop-chk"><input id="v-exp-grid" type="checkbox" /><span>拼接图加细分隔线</span></label>
+              <div class="v-pop-title" style="padding:2px 8px 0" data-i18n="v.clayQuickTitle">灰模极速出图</div>
+              <button id="v-exp-single" class="v-pop-item"><b data-i18n="v.expSingle" style="font-weight:500">当前视角超清图</b> <span>PNG</span></button>
+              <button id="v-exp-10-ortho" class="v-pop-item"><b data-i18n="v.exp10Ortho" style="font-weight:500">10单图 + 正交十视图</b> <span>9177×5162</span></button>
+              <button id="v-exp-10-50mm" class="v-pop-item"><b data-i18n="v.exp10Persp" style="font-weight:500">10单图 + 透视十视图 (50mm)</b> <span>9177×5162</span></button>
+              <button id="v-exp-10-both" class="v-pop-item"><b data-i18n="v.exp10Both" style="font-weight:500">正交 + 透视</b> <span data-i18n="v.expBothTag">2×11张</span></button>
+              <label class="v-pop-chk"><input id="v-exp-grid" type="checkbox" /><span data-i18n="v.expGrid">拼接图加细分隔线</span></label>
               <div class="ctx-sep"></div>
-              <div class="v-pop-title" style="padding:2px 8px 0">发送到渲染页面</div>
-              <button id="v-act-send-render" class="v-pop-item">发送到「渲染」页（模板 / 相机渲染） <span>→</span></button>
+              <div class="v-pop-title" style="padding:2px 8px 0" data-i18n="v.sendRenderTitle">发送到渲染页面</div>
+              <button id="v-act-send-render" class="v-pop-item"><b data-i18n="v.sendRenderAct" style="font-weight:500">发送到「渲染」页（模板 / 相机渲染）</b> <span>→</span></button>
             </div>
           </div>
 
           <div class="v-pop-wrap">
-            <button id="v-btn-save-menu" class="v-btn" title="保存修改后的 3D 模型 (STL/OBJ/GLB)">保存模型 ▾</button>
+            <button id="v-btn-save-menu" class="v-btn" data-i18n="v.saveMenu" data-i18n-title="v.saveMenuTitle" title="保存修改后的 3D 模型 (STL/OBJ/GLB)">保存模型 ▾</button>
             <div id="v-pop-save" class="v-popover hidden" style="right:0;left:auto;min-width:176px">
-              <button id="v-save-visible" class="v-pop-item">保存全部可见图层... <span>STL/OBJ/GLB</span></button>
-              <button id="v-save-selected" class="v-pop-item">仅保存当前选中 / 集合... <span>STL/OBJ/GLB</span></button>
+              <button id="v-save-visible" class="v-pop-item"><b data-i18n="v.saveVisible" style="font-weight:500">保存全部可见图层...</b> <span>STL/OBJ/GLB</span></button>
+              <button id="v-save-selected" class="v-pop-item"><b data-i18n="v.saveSelected" style="font-weight:500">仅保存当前选中 / 集合...</b> <span>STL/OBJ/GLB</span></button>
             </div>
           </div>
 
-          <div id="v-compare-group" class="v-compare-seg hidden" title="按 Space 0ms 瞬切对比">
-            <button id="v-slot-orig" class="v-seg-sm">原模</button>
-            <button id="v-slot-dec" class="v-seg-sm active">精简后</button>
+          <div id="v-compare-group" class="v-compare-seg hidden" data-i18n-title="v.compareTitle" title="按 Space 0ms 瞬切对比">
+            <button id="v-slot-orig" class="v-seg-sm" data-i18n="v.slotOrig">原模</button>
+            <button id="v-slot-dec" class="v-seg-sm active" data-i18n="v.slotDec">精简后</button>
           </div>
         </div>
 
         <div class="v-dock-pill v-dock-right">
           <div class="v-pop-wrap">
-            <button id="v-btn-view" class="v-btn" title="标准视图、ISO 8 视角与正交/透视切换">视图 ▾</button>
+            <button id="v-btn-view" class="v-btn" data-i18n="v.viewMenu" data-i18n-title="v.viewMenuTitle" title="标准视图、ISO 8 视角与正交/透视切换">视图 ▾</button>
             <div id="v-pop-view" class="v-popover hidden">
-              <button class="v-pop-item" data-view="top">顶视图 <span data-hk="view_top">Num7</span></button>
-              <button class="v-pop-item" data-view="bottom">底视图 <span data-hk="view_bottom">Ctrl+Num7</span></button>
-              <button class="v-pop-item" data-view="front">正视图 <span data-hk="view_front">Num1</span></button>
-              <button class="v-pop-item" data-view="back">后视图 <span data-hk="view_back">Ctrl+Num1</span></button>
-              <button class="v-pop-item" data-view="right">右视图 <span data-hk="view_right">Num3</span></button>
-              <button class="v-pop-item" data-view="left">左视图 <span data-hk="view_left">Ctrl+Num3</span></button>
+              <button class="v-pop-item" data-view="top"><b data-i18n="v.viewTop" style="font-weight:500">顶视图</b> <span data-hk="view_top">Num7</span></button>
+              <button class="v-pop-item" data-view="bottom"><b data-i18n="v.viewBottom" style="font-weight:500">底视图</b> <span data-hk="view_bottom">Ctrl+Num7</span></button>
+              <button class="v-pop-item" data-view="front"><b data-i18n="v.viewFront" style="font-weight:500">正视图</b> <span data-hk="view_front">Num1</span></button>
+              <button class="v-pop-item" data-view="back"><b data-i18n="v.viewBack" style="font-weight:500">后视图</b> <span data-hk="view_back">Ctrl+Num1</span></button>
+              <button class="v-pop-item" data-view="right"><b data-i18n="v.viewRight" style="font-weight:500">右视图</b> <span data-hk="view_right">Num3</span></button>
+              <button class="v-pop-item" data-view="left"><b data-i18n="v.viewLeft" style="font-weight:500">左视图</b> <span data-hk="view_left">Ctrl+Num3</span></button>
               <div class="ctx-sep"></div>
-              <button class="v-pop-item" data-view="home">Home 视图（顶前左） <span data-hk="view_home">Home</span></button>
+              <button class="v-pop-item" data-view="home"><b data-i18n="v.viewHome" style="font-weight:500">Home 视图（顶前左）</b> <span data-hk="view_home">Home</span></button>
               <div class="v-sub-wrap">
-                <button class="v-pop-item v-sub-trigger" type="button">ISO 标准视图 <span>▸</span></button>
+                <button class="v-pop-item v-sub-trigger" type="button"><b data-i18n="v.viewIsoGroup" style="font-weight:500">ISO 标准视图</b> <span>▸</span></button>
                 <div class="v-submenu">
-                  <button class="v-pop-item" data-view="iso_tfr">顶前右三维视图</button>
-                  <button class="v-pop-item" data-view="iso_tfl">顶前左三维视图 <span>默认</span></button>
-                  <button class="v-pop-item" data-view="iso_tbr">顶后右三维视图</button>
-                  <button class="v-pop-item" data-view="iso_tbl">顶后左三维视图</button>
+                  <button class="v-pop-item" data-view="iso_tfr" data-i18n="v.isoTfr">顶前右三维视图</button>
+                  <button class="v-pop-item" data-view="iso_tfl"><b data-i18n="v.isoTfl" style="font-weight:500">顶前左三维视图</b> <span data-i18n="v.isoDefaultTag">默认</span></button>
+                  <button class="v-pop-item" data-view="iso_tbr" data-i18n="v.isoTbr">顶后右三维视图</button>
+                  <button class="v-pop-item" data-view="iso_tbl" data-i18n="v.isoTbl">顶后左三维视图</button>
                   <div class="ctx-sep"></div>
-                  <button class="v-pop-item" data-view="iso_bfr">底前右三维视图</button>
-                  <button class="v-pop-item" data-view="iso_bfl">底前左三维视图</button>
-                  <button class="v-pop-item" data-view="iso_bbr">底后右三维视图</button>
-                  <button class="v-pop-item" data-view="iso_bbl">底后左三维视图</button>
+                  <button class="v-pop-item" data-view="iso_bfr" data-i18n="v.isoBfr">底前右三维视图</button>
+                  <button class="v-pop-item" data-view="iso_bfl" data-i18n="v.isoBfl">底前左三维视图</button>
+                  <button class="v-pop-item" data-view="iso_bbr" data-i18n="v.isoBbr">底后右三维视图</button>
+                  <button class="v-pop-item" data-view="iso_bbl" data-i18n="v.isoBbl">底后左三维视图</button>
                 </div>
               </div>
               <div class="ctx-sep"></div>
-              <button id="v-btn-ortho" class="v-pop-item">切换正交 / 透视 <span data-hk="toggle_ortho">B</span></button>
+              <button id="v-btn-ortho" class="v-pop-item"><b data-i18n="v.toggleOrtho" style="font-weight:500">切换正交 / 透视</b> <span data-hk="toggle_ortho">B</span></button>
             </div>
           </div>
 
           <div class="v-pop-wrap">
-            <button id="v-btn-disp" class="v-btn" title="快照材质与线框模式">快照 ▾</button>
+            <button id="v-btn-disp" class="v-btn" data-i18n="v.dispMenu" data-i18n-title="v.dispMenuTitle" title="快照材质与线框模式">快照 ▾</button>
             <div id="v-pop-disp" class="v-popover v-pop-disp hidden">
-              <div class="v-pop-title">显示模式</div>
+              <div class="v-pop-title" data-i18n="v.dispTitle">显示模式</div>
               <div class="v-disp-modes">
-                <button class="m3-chip active" data-disp="matcap">快照材质</button>
-                <button class="m3-chip" data-disp="matcap_wire">渲染&amp;线框</button>
-                <button class="m3-chip" data-disp="wire">纯线框</button>
+                <button class="m3-chip active" data-disp="matcap" data-i18n="v.dispMatcap">快照材质</button>
+                <button class="m3-chip" data-disp="matcap_wire" data-i18n="v.dispMatcapWire">渲染&amp;线框</button>
+                <button class="m3-chip" data-disp="wire" data-i18n="v.dispWire">纯线框</button>
               </div>
-              <div class="v-pop-title" style="margin-top:8px">Blender 快照材质 <span id="v-mc-count" class="muted"></span></div>
+              <div class="v-pop-title" style="margin-top:8px"><span data-i18n="v.mcTitle">Blender 快照材质</span> <span id="v-mc-count" class="muted"></span></div>
               <div id="v-matcap-grid" class="v-matcap-grid"></div>
             </div>
           </div>
 
           <div class="v-pop-wrap">
-            <button id="v-btn-bg" class="v-btn" title="切换查看器背景色（支持真透明导出）">背景 ▾</button>
+            <button id="v-btn-bg" class="v-btn" data-i18n="v.bgMenu" data-i18n-title="v.bgMenuTitle" title="切换查看器背景色（支持真透明导出）">背景 ▾</button>
             <div id="v-pop-bg" class="v-popover v-pop-bg hidden">
-              <button class="v-pop-item bg-opt active" data-bg="white"><span class="bg-swatch sw-white"></span>纯白</button>
-              <button class="v-pop-item bg-opt" data-bg="transparent"><span class="bg-swatch sw-trans"></span>透明 (RGBA)</button>
-              <button class="v-pop-item bg-opt" data-bg="black"><span class="bg-swatch sw-black"></span>纯黑</button>
-              <button class="v-pop-item bg-opt" data-bg="blue"><span class="bg-swatch sw-blue"></span>Magics 蓝</button>
-              <button class="v-pop-item bg-opt" data-bg="slate"><span class="bg-swatch sw-slate"></span>深灰</button>
+              <button class="v-pop-item bg-opt active" data-bg="white"><span class="bg-swatch sw-white"></span><b data-i18n="v.bgWhite" style="font-weight:500">纯白</b></button>
+              <button class="v-pop-item bg-opt" data-bg="transparent"><span class="bg-swatch sw-trans"></span><b data-i18n="v.bgTransparent" style="font-weight:500">透明 (RGBA)</b></button>
+              <button class="v-pop-item bg-opt" data-bg="black"><span class="bg-swatch sw-black"></span><b data-i18n="v.bgBlack" style="font-weight:500">纯黑</b></button>
+              <button class="v-pop-item bg-opt" data-bg="blue"><span class="bg-swatch sw-blue"></span><b data-i18n="v.bgBlue" style="font-weight:500">Magics 蓝</b></button>
+              <button class="v-pop-item bg-opt" data-bg="slate"><span class="bg-swatch sw-slate"></span><b data-i18n="v.bgSlate" style="font-weight:500">深灰</b></button>
             </div>
           </div>
         </div>
@@ -379,7 +387,7 @@
 
       <!-- Minimal 1-Row Floating MoldCheck Strip -->
       <div id="v-mold-bar" class="v-mold-bar hidden">
-        <span class="v-mold-lbl">出模轴</span>
+        <span class="v-mold-lbl" data-i18n="mold.axis">出模轴</span>
         <div class="v-axis-row">
           <button class="v-axis-btn" data-axis="1,0,0">+X</button>
           <button class="v-axis-btn" data-axis="-1,0,0">-X</button>
@@ -387,12 +395,12 @@
           <button class="v-axis-btn" data-axis="0,-1,0">-Y</button>
           <button class="v-axis-btn" data-axis="0,0,1">+Z</button>
           <button class="v-axis-btn" data-axis="0,0,-1">-Z</button>
-          <button id="v-mold-cam-dir" class="v-axis-btn">当前视角</button>
+          <button id="v-mold-cam-dir" class="v-axis-btn" data-i18n="mold.camDir">当前视角</button>
         </div>
         <span class="v-sep"></span>
-        <label class="v-mold-ang">拔模 <input id="v-mold-deg" type="number" min="0" max="45" step="0.5" value="1.5" />°</label>
-        <label class="v-mold-chk"><input id="v-mold-shadow" type="checkbox" /><span>真倒扣</span></label>
-        <label class="v-mold-chk"><input id="v-mold-wire" type="checkbox" /><span>线框</span></label>
+        <label class="v-mold-ang"><span data-i18n="mold.draft">拔模</span> <input id="v-mold-deg" type="number" min="0" max="45" step="0.5" value="1.5" />°</label>
+        <label class="v-mold-chk"><input id="v-mold-shadow" type="checkbox" /><span data-i18n="mold.shadow">真倒扣</span></label>
+        <label class="v-mold-chk"><input id="v-mold-wire" type="checkbox" /><span data-i18n="mold.wire">线框</span></label>
         <span id="v-mold-stats" class="v-mold-stats"></span>
       </div>
 
@@ -400,30 +408,33 @@
       <aside id="v-layer-panel" class="v-layer-panel hidden">
         <div id="vl-layers-pane" class="vl-section vl-layers-pane">
           <div class="vl-head">
-            <span>图层 / 集合</span>
+            <span data-i18n="vl.title">图层 / 集合</span>
             <div class="vl-head-acts">
-              <button id="vl-btn-add" class="vl-mini-btn" title="添加更多模型">+ 添加</button>
-              <button id="vl-btn-group" class="vl-mini-btn" title="将勾选或 Shift 多选的 2 个及以上图层合并为集合（集合内合并计算尺寸）" disabled>合并集合</button>
-              <button id="vl-btn-dup" class="vl-mini-btn" title="复制选中图层 (Shift+D)">复制</button>
-              <button id="vl-btn-clear-all" class="vl-mini-btn danger-mini" title="清空全部图层（可 Ctrl+Z 撤回）">全部删除</button>
+              <button id="vl-btn-add" class="vl-mini-btn" data-i18n="vl.add" data-i18n-title="vl.addTitle" title="添加更多模型">+ 添加</button>
+              <button id="vl-btn-group" class="vl-mini-btn" data-i18n="vl.group" data-i18n-title="vl.groupTitle" title="将勾选或 Shift 多选的 2 个及以上图层合并为集合（集合内合并计算尺寸）" disabled>合并集合</button>
+              <button id="vl-btn-dup" class="vl-mini-btn" data-i18n="vl.dup" data-i18n-title="vl.dupTitle" title="复制选中图层 (Shift+D)">复制</button>
+              <button id="vl-btn-clear-all" class="vl-mini-btn danger-mini" data-i18n="vl.clearAll" data-i18n-title="vl.clearAllTitle" title="清空全部图层（可 Ctrl+Z 撤回）">全部删除</button>
             </div>
           </div>
           <div id="vl-list" class="vl-list"></div>
         </div>
 
         <!-- Draggable Horizontal Splitter between Layers and N-Panel -->
-        <div id="vl-h-splitter" class="vl-h-splitter" title="上下拖动调整图层区与数值面板高度"></div>
+        <div id="vl-h-splitter" class="vl-h-splitter" data-i18n-title="vl.splitterTitle" title="上下拖动调整图层区与数值面板高度"></div>
 
         <!-- Collapsible N-Panel directly under Layers -->
         <div id="vl-n-pane" class="vl-n-pane">
           <div class="vl-head vl-n-head">
-            <button id="vl-n-toggle" type="button" class="vl-n-toggle-btn" title="折叠 / 展开变换数值面板 (N)">
-              <span id="vl-n-chev">▾</span><span>变换数值 (N)</span><span id="vl-scope-badge" class="vl-scope-badge"></span>
+            <button id="vl-n-toggle" type="button" class="vl-n-toggle-btn" data-i18n-title="vl.nToggleTitle" title="折叠 / 展开变换数值面板 (N)">
+              <span id="vl-n-chev">▾</span><span data-i18n="vl.nTitle">变换数值 (N)</span><span id="vl-scope-badge" class="vl-scope-badge"></span>
             </button>
-            <button id="vl-btn-reset-all" class="vl-mini-btn danger-mini" title="位置/旋转/缩放全部归零">↺ 归零</button>
+            <button id="vl-btn-reset-all" class="vl-mini-btn danger-mini" data-i18n="vl.resetAll" data-i18n-title="vl.resetAllTitle" title="位置/旋转/缩放全部归零">↺ 归零</button>
           </div>
           <div id="vl-xform-sec" class="vl-section vl-xform-body">
-            <div class="vl-sub-lbl">等比例尺寸 (<span id="vl-unit-lbl">mm</span>，改任一轴三轴联动)</div>
+            <!-- Per-Model Individual Dimensions Summary (shown when Shift-selecting 2+ ungrouped models) -->
+            <div id="vl-multi-dims" class="vl-multi-dims hidden"></div>
+
+            <div class="vl-sub-lbl"><span data-i18n="vl.dimsTitle">等比例尺寸</span> (<span id="vl-unit-lbl">mm</span> · <span data-i18n="vl.dimsHint">三轴联动</span>)</div>
             <div class="vl-xyz-grid">
               <label><span>X</span><input id="vl-dim-x" type="number" step="0.1" min="0.001" /></label>
               <label><span>Y</span><input id="vl-dim-y" type="number" step="0.1" min="0.001" /></label>
@@ -431,20 +442,20 @@
             </div>
 
             <div class="vl-row-head">
-              <span class="vl-sub-lbl">等比倍数 (S)</span>
+              <span class="vl-sub-lbl" data-i18n="vl.scaleTitle">等比倍数 (S)</span>
               <div class="vl-quick-row">
                 <button class="vl-qbtn" data-mul="0.5">×0.5</button>
                 <button class="vl-qbtn" data-mul="2">×2</button>
-                <button id="vl-reset-scale" class="vl-qbtn" title="重置缩放为 1 (Alt+S)">归1</button>
+                <button id="vl-reset-scale" class="vl-qbtn" data-i18n="vl.reset1" data-i18n-title="vl.resetScaleTitle" title="重置缩放为 1 (Alt+S)">归1</button>
               </div>
             </div>
             <input id="vl-scale" class="vl-single-inp" type="number" step="0.05" min="0.001" value="1" />
 
             <div class="vl-row-head">
-              <span class="vl-sub-lbl">移动位置 (G)</span>
+              <span class="vl-sub-lbl" data-i18n="vl.posTitle">移动位置 (G)</span>
               <div class="vl-quick-row">
-                <button id="vl-drop-ground" class="vl-qbtn" title="底面贴合 Z=0">贴地</button>
-                <button id="vl-reset-pos" class="vl-qbtn" title="位置归零 (Alt+G)">归零</button>
+                <button id="vl-drop-ground" class="vl-qbtn" data-i18n="vl.ground" data-i18n-title="vl.groundTitle" title="底面贴合 Z=0">贴地</button>
+                <button id="vl-reset-pos" class="vl-qbtn" data-i18n="vl.reset0" data-i18n-title="vl.resetPosTitle" title="位置归零 (Alt+G)">归零</button>
               </div>
             </div>
             <div class="vl-xyz-grid">
@@ -454,12 +465,12 @@
             </div>
 
             <div class="vl-row-head">
-              <span class="vl-sub-lbl">旋转角度° (R)</span>
+              <span class="vl-sub-lbl" data-i18n="vl.rotTitle">旋转角度° (R)</span>
               <div class="vl-quick-row">
                 <button class="vl-qbtn" data-rot90="0">X+90</button>
                 <button class="vl-qbtn" data-rot90="1">Y+90</button>
                 <button class="vl-qbtn" data-rot90="2">Z+90</button>
-                <button id="vl-reset-rot" class="vl-qbtn" title="旋转归零 (Alt+R)">归零</button>
+                <button id="vl-reset-rot" class="vl-qbtn" data-i18n="vl.reset0" data-i18n-title="vl.resetRotTitle" title="旋转归零 (Alt+R)">归零</button>
               </div>
             </div>
             <div class="vl-xyz-grid">
@@ -468,44 +479,44 @@
               <label><span>Z</span><input id="vl-rot-z" type="number" step="5" value="0" /></label>
             </div>
           </div>
-          <div id="vl-n-empty" class="helper-note hidden" style="text-align:center;padding:10px 4px">请先加载并选中一个图层或集合</div>
+          <div id="vl-n-empty" class="helper-note hidden" style="text-align:center;padding:10px 4px" data-i18n="vl.nEmpty">请先加载并选中一个图层或集合</div>
         </div>
 
         <!-- Dynamic Width & Height Resize Handles -->
-        <div id="vl-resize-e" class="vl-resize-e" title="拖动调整面板宽度"></div>
-        <div id="vl-resize-s" class="vl-resize-s" title="拖动调整面板高度"></div>
-        <div id="vl-resize-se" class="vl-resize-se" title="拖动同时调整面板宽高"></div>
+        <div id="vl-resize-e" class="vl-resize-e"></div>
+        <div id="vl-resize-s" class="vl-resize-s"></div>
+        <div id="vl-resize-se" class="vl-resize-se"></div>
       </aside>
 
       <!-- Live Modal Transform Pill (G/R/S active) -->
       <div id="v-modal-op-pill" class="v-modal-op-pill hidden"></div>
 
       <!-- Bottom Status Pill -->
-      <div id="v-info-pill" class="v-info-pill">中键旋转 · Shift+左键多选 · Shift+中键平移 · Alt+中键吸附视角 · Ctrl+Z 全操作撤回 · B 切正交/透视 · N 数值面板</div>
+      <div id="v-info-pill" class="v-info-pill">中键旋转 · Shift+左键多选 · Shift+中键平移 · Alt+中键吸附视角 · Ctrl+Z 全操作撤回 · B 切正交/透视</div>
     </div>
 
     <!-- PAGE 3: .blend Internal Camera Ten-View Studio Render -->
     <div id="page-render" class="page render-page">
       <div class="sub-toolbar">
         <div class="tb-group">
-          <button id="r-btn-add-blend" class="m3-tonal-btn" title="添加 .blend 工程或 STL/OBJ/GLB/FBX/3MF 等模型（非 .blend 自动套用最新版 startup.blend 模板）">
+          <button id="r-btn-add-blend" class="m3-tonal-btn" data-i18n-title="r.addBlendTitle" title="添加 .blend 工程或 STL/OBJ/GLB/FBX/3MF 等模型（非 .blend 自动套用最新版 startup.blend 模板）">
             <svg class="tb-icon c-green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9.5" fill="currentColor" fill-opacity=".14"/><path d="M12 8v8M8 12h8"/></svg>
-            <span>添加 .blend / 模型</span>
+            <span data-i18n="r.addBlend">添加 .blend / 模型</span>
           </button>
           <span class="tb-sep"></span>
-          <button id="r-btn-clear" class="m3-ghost-btn danger-ghost" disabled>清空队列</button>
+          <button id="r-btn-clear" class="m3-ghost-btn danger-ghost" data-i18n="r.clear" disabled>清空队列</button>
         </div>
-        <span class="r-tb-hint">支持 .blend 原相机与非 .blend 启动模板自动缩放 · 10 帧智能紧裁拼图，超 10 帧自动出单图 · 局域网多机拆帧</span>
+        <span class="r-tb-hint" data-i18n="r.tbHint">支持 .blend 原相机与非 .blend 启动模板自动缩放 · 10 帧智能紧裁拼图，超 10 帧自动出单图 · 局域网多机拆帧</span>
       </div>
 
       <!-- LAN Distributed Render Node Selector Bar -->
       <div class="lan-bar">
         <div class="lan-bar-left">
-          <span class="lan-lbl">发送给谁</span>
+          <span class="lan-lbl" data-i18n="r.sendTo">发送给谁</span>
           <div id="r-lan-nodes" class="lan-node-list"></div>
-          <button id="r-btn-scan-lan" class="vl-mini-btn" title="绕过代理网卡，0.3 秒并发扫描同网段所有在线 MeshMate 电脑">🔍 自动扫描</button>
-          <button id="r-btn-add-ip" class="vl-mini-btn" title="手动输入局域网电脑 IP:端口">+ 手动 IP</button>
-          <input id="r-inp-target-pin" type="password" class="m3-input lan-pin-inp hidden" maxlength="8" placeholder="节点 PIN" />
+          <button id="r-btn-scan-lan" class="vl-mini-btn" data-i18n="r.scanLan" data-i18n-title="r.scanLanTitle" title="绕过代理网卡，0.3 秒并发扫描同网段所有在线 MeshMate 电脑">🔍 自动扫描</button>
+          <button id="r-btn-add-ip" class="vl-mini-btn" data-i18n="r.addIp" data-i18n-title="r.addIpTitle" title="手动输入局域网电脑 IP:端口">+ 手动 IP</button>
+          <input id="r-inp-target-pin" type="password" class="m3-input lan-pin-inp hidden" maxlength="8" data-i18n-ph="r.pinPh" placeholder="节点 PIN" />
         </div>
         <div class="lan-bar-right">
           <span id="r-lan-mode-pill" class="r-badge">本机单机</span>
@@ -518,15 +529,15 @@
             <div id="r-drop-overlay" class="drop-overlay hidden">
               <div class="drop-overlay-card">
                 <div class="drop-icon">🎬</div>
-                <div class="drop-title">松开鼠标读取 .blend 内部摄像机</div>
-                <div class="drop-sub">自动识别透视 / 正交相机与关键帧范围，绝不修改原工程文件</div>
+                <div class="drop-title" data-i18n="r.dropTitle">松开鼠标读取 .blend 内部摄像机</div>
+                <div class="drop-sub" data-i18n="r.dropSub">自动识别透视 / 正交相机与关键帧范围，绝不修改原工程文件</div>
               </div>
             </div>
             <div id="r-list" class="r-list"></div>
             <div id="r-empty-state" class="empty-state">
               <svg class="empty-cube" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="6" y="13" width="25" height="22" rx="4" fill="currentColor" fill-opacity=".08"/><polygon points="31 20 42 14 42 34 31 28" fill="currentColor" fill-opacity=".12"/></svg>
-              <div class="empty-title">拖入 .blend 工程或 STL/OBJ/GLB/FBX/3MF 模型开始渲染</div>
-              <div class="empty-sub">非 .blend 自动套用最新版 Blender 启动模板并临时适配尺寸；支持任意自定义起止帧（10 帧智能紧裁拼图）</div>
+              <div class="empty-title" data-i18n="r.emptyTitle">拖入 .blend 工程或 STL/OBJ/GLB/FBX/3MF 模型开始渲染</div>
+              <div class="empty-sub" data-i18n="r.emptySub">非 .blend 自动套用最新版 Blender 启动模板并临时适配尺寸；支持任意自定义起止帧（10 帧智能紧裁拼图）</div>
             </div>
           </div>
 
@@ -539,39 +550,39 @@
         </section>
 
         <aside class="sidebar m3-card">
-          <div class="r-side-head">渲染与拼图选项</div>
+          <div class="r-side-head" data-i18n="r.sideHead">渲染与拼图选项</div>
           <div class="tab-panel active">
             <div class="field-stack">
-              <label for="r-sel-render-mode">渲染模式</label>
+              <label for="r-sel-render-mode" data-i18n="r.renderMode">渲染模式</label>
               <select id="r-sel-render-mode" class="m3-select">
-                <option value="scene" selected>原工程材质渲染 (Cycles / EEVEE)</option>
-                <option value="gray_workbench">灰模 · 原相机极速 (Workbench 快照)</option>
-                <option value="gray_viewer">灰模 · 3D查看器直出 (WebGL2 极速)</option>
+                <option value="scene" selected data-i18n="r.modeScene">原工程材质渲染 (Cycles / EEVEE)</option>
+                <option value="gray_workbench" data-i18n="r.modeGrayWb">灰模 · 原相机极速 (Workbench 快照)</option>
+                <option value="gray_viewer" data-i18n="r.modeGrayV">灰模 · 3D查看器直出 (WebGL2 极速)</option>
               </select>
             </div>
 
             <div id="r-gray-matcap-box" class="sub-box hidden">
               <div class="field-stack">
-                <label for="r-sel-matcap">灰模快照材质（仅渲染可见物体）</label>
-                <select id="r-sel-matcap" class="m3-select"><option value="">Z-MatCap Gray（自动匹配）</option></select>
+                <label for="r-sel-matcap" data-i18n="r.grayMatcap">灰模快照材质（仅渲染可见物体）</label>
+                <select id="r-sel-matcap" class="m3-select"><option value="">Z-MatCap Gray</option></select>
               </div>
               <div id="r-gray-viewer-opts" class="hidden" style="display:flex;flex-direction:column;gap:6px;margin-top:6px">
                 <div class="form-row">
-                  <label for="r-sel-gv-proj">视角投影</label>
+                  <label for="r-sel-gv-proj" data-i18n="r.gvProj">视角投影</label>
                   <select id="r-sel-gv-proj" class="m3-select">
-                    <option value="ortho" selected>正交十视图</option>
-                    <option value="50mm">透视十视图 (50mm)</option>
-                    <option value="both">正交 + 透视双出</option>
+                    <option value="ortho" selected data-i18n="r.gvOrtho">正交十视图</option>
+                    <option value="50mm" data-i18n="r.gv50mm">透视十视图 (50mm)</option>
+                    <option value="both" data-i18n="r.gvBoth">正交 + 透视双出</option>
                   </select>
                 </div>
                 <div class="form-row">
-                  <label for="r-sel-gv-bg">画布背景</label>
+                  <label for="r-sel-gv-bg" data-i18n="r.gvBg">画布背景</label>
                   <select id="r-sel-gv-bg" class="m3-select">
-                    <option value="white" selected>纯白</option>
-                    <option value="transparent">透明 (RGBA)</option>
-                    <option value="black">纯黑</option>
-                    <option value="blue">Magics 蓝</option>
-                    <option value="slate">深灰</option>
+                    <option value="white" selected data-i18n="v.bgWhite">纯白</option>
+                    <option value="transparent" data-i18n="v.bgTransparent">透明 (RGBA)</option>
+                    <option value="black" data-i18n="v.bgBlack">纯黑</option>
+                    <option value="blue" data-i18n="v.bgBlue">Magics 蓝</option>
+                    <option value="slate" data-i18n="v.bgSlate">深灰</option>
                   </select>
                 </div>
               </div>
@@ -579,61 +590,61 @@
 
             <div id="r-blend-cam-opts" style="display:flex;flex-direction:column;gap:8px">
               <div class="field-stack">
-                <label for="r-sel-layout">十视图排布顺序</label>
+                <label for="r-sel-layout" data-i18n="r.layout">十视图排布顺序</label>
                 <select id="r-sel-layout" class="m3-select">
-                  <option value="industrial" selected>工业十视图（1-4+9顶 / 5-8+10底）</option>
-                  <option value="sequential">按帧顺序（1-5 / 6-10）</option>
+                  <option value="industrial" selected data-i18n="r.layoutInd">工业十视图（1-4+9顶 / 5-8+10底）</option>
+                  <option value="sequential" data-i18n="r.layoutSeq">按帧顺序（1-5 / 6-10）</option>
                 </select>
               </div>
 
               <div class="field-stack">
-                <label for="r-sel-res">单帧分辨率策略</label>
+                <label for="r-sel-res" data-i18n="r.resPolicy">单帧分辨率策略</label>
                 <select id="r-sel-res" class="m3-select">
-                  <option value="smart_fit" selected>智能防裁切（保原比例，无缝拼 9177×5162）</option>
-                  <option value="fit_1835">强制竖幅满格 1835×2581（1:1 拼 9177×5162）</option>
-                  <option value="native">保持 .blend 原分辨率（等比贴入 9177×5162）</option>
+                  <option value="smart_fit" selected data-i18n="r.resSmart">智能防裁切（保原比例，无缝拼 9177×5162）</option>
+                  <option value="fit_1835" data-i18n="r.resFit">强制竖幅满格 1835×2581（1:1 拼 9177×5162）</option>
+                  <option value="native" data-i18n="r.resNative">保持 .blend 原分辨率（等比贴入 9177×5162）</option>
                 </select>
               </div>
             </div>
 
             <hr class="divider" />
 
-            <label class="checkbox-row"><input id="r-chk-same-dir" type="checkbox" checked /><span>输出到 .blend 所在同目录</span></label>
+            <label class="checkbox-row"><input id="r-chk-same-dir" type="checkbox" checked /><span data-i18n="r.sameDir">输出到 .blend 所在同目录</span></label>
             <div class="input-browse">
-              <input id="r-inp-out-dir" type="text" class="m3-input" placeholder="自定义输出文件夹..." disabled />
-              <button id="r-btn-pick-dir" type="button" class="m3-outline-btn" disabled>浏览</button>
+              <input id="r-inp-out-dir" type="text" class="m3-input" data-i18n-ph="r.outDirPh" placeholder="自定义输出文件夹..." disabled />
+              <button id="r-btn-pick-dir" type="button" class="m3-outline-btn" data-i18n="dec.browse" disabled>浏览</button>
             </div>
-            <p class="helper-note">单图落 <code>tmp/0001.png</code>，合并图落同目录 <code>文件名_261224[_V1].png</code>。</p>
+            <p class="helper-note" data-i18n-html="r.outNote">单图落 <code>tmp/0001.png</code>，合并图落同目录 <code>文件名_261224[_V1].png</code>。</p>
 
             <hr class="divider" />
 
-            <label class="checkbox-row" title="自动启用 RTX OptiX 硬件光追、Blender 5.3 贴图缓存、中小工程自动持久缓存，并将畸高光线反弹（如 258）智能收敛至 12/4/4/12"><input id="r-chk-turbo" type="checkbox" checked /><span>⚡ 智能极速（OptiX + 贴图缓存 + 收敛畸高反弹）</span></label>
-            <label class="checkbox-row" title="自动将 Cycles 分块限制为 512、预留 2 个 CPU 线程并降低后台进程优先级，防止显卡超时重置和桌面卡死"><input id="r-chk-safe-desktop" type="checkbox" checked /><span>防桌面卡死保护（512分块 + 低优先级）</span></label>
-            <label class="checkbox-row"><input id="r-chk-grid" type="checkbox" /><span>拼合十视图加细分隔线</span></label>
+            <label class="checkbox-row"><input id="r-chk-turbo" type="checkbox" checked /><span data-i18n="r.turbo">⚡ 智能极速（OptiX + 贴图缓存 + 收敛畸高反弹）</span></label>
+            <label class="checkbox-row"><input id="r-chk-safe-desktop" type="checkbox" checked /><span data-i18n="r.safeDesktop">防桌面卡死保护（512分块 + 低优先级）</span></label>
+            <label class="checkbox-row"><input id="r-chk-grid" type="checkbox" /><span data-i18n="r.drawGrid">拼合十视图加细分隔线</span></label>
 
             <div class="form-row">
-              <label for="r-sel-trans">背景透明</label>
+              <label for="r-sel-trans" data-i18n="r.trans">背景透明</label>
               <select id="r-sel-trans" class="m3-select">
-                <option value="keep" selected>跟随 .blend 原设置</option>
-                <option value="transparent">强制透明底 (RGBA)</option>
-                <option value="opaque">强制不透明</option>
+                <option value="keep" selected data-i18n="r.transKeep">跟随 .blend 原设置</option>
+                <option value="transparent" data-i18n="r.transAlpha">强制透明底 (RGBA)</option>
+                <option value="opaque" data-i18n="r.transOpaque">强制不透明</option>
               </select>
             </div>
 
             <div class="form-row">
-              <label for="r-inp-samples">采样覆写</label>
-              <input id="r-inp-samples" type="number" class="m3-input" min="1" max="16384" placeholder="留空跟随原文件" />
+              <label for="r-inp-samples" data-i18n="r.samples">采样覆写</label>
+              <input id="r-inp-samples" type="number" class="m3-input" min="1" max="16384" data-i18n-ph="r.samplesPh" placeholder="留空跟随原文件" />
             </div>
 
             <hr class="divider" />
             <div class="lan-host-box">
               <div class="lan-host-head">
-                <label class="m3-switch sm-sw"><input id="r-chk-lan-host" type="checkbox" /><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span><span>开放本机接收局域网渲染</span></label>
+                <label class="m3-switch sm-sw"><input id="r-chk-lan-host" type="checkbox" /><span class="m3-switch-track"><span class="m3-switch-thumb"></span></span><span data-i18n="r.lanHost">开放本机接收局域网渲染</span></label>
               </div>
               <div id="r-lan-self-info" class="helper-note">未开启 · 开启后局域网内其他 MeshMate 将自动发现本机</div>
               <div class="lan-host-row">
-                <input id="r-inp-host-pin" type="text" class="m3-input lan-host-pin" maxlength="8" placeholder="PIN 口令（留空免密）" />
-                <button id="r-btn-copy-cli" type="button" class="m3-outline-btn" title="复制无界面后台守护节点启动命令">无界面命令</button>
+                <input id="r-inp-host-pin" type="text" class="m3-input lan-host-pin" maxlength="8" data-i18n-ph="r.hostPinPh" placeholder="PIN 口令（留空免密）" />
+                <button id="r-btn-copy-cli" type="button" class="m3-outline-btn" data-i18n="r.copyCli" data-i18n-title="r.copyCliTitle" title="复制无界面后台守护节点启动命令">无界面命令</button>
               </div>
             </div>
           </div>
@@ -642,8 +653,8 @@
 
       <section id="r-log-drawer" class="log-drawer collapsed">
         <div id="r-log-header" class="log-header">
-          <div class="log-header-left"><span class="chevron">▸</span><span class="log-title">渲染日志</span><span id="r-log-status" class="log-live-status">就绪 — 拖入 .blend 或 3D 模型即可开始</span></div>
-          <button id="r-btn-clear-log" type="button" class="btn-link">清空日志</button>
+          <div class="log-header-left"><span class="chevron">▸</span><span class="log-title" data-i18n="r.logTitle">渲染日志</span><span id="r-log-status" class="log-live-status" data-i18n="r.logReady">就绪 — 拖入 .blend 或 3D 模型即可开始</span></div>
+          <button id="r-btn-clear-log" type="button" class="btn-link" data-i18n="dec.clearLog">清空日志</button>
         </div>
         <div id="r-log-body" class="log-body"></div>
       </section>
@@ -653,14 +664,14 @@
     <div id="page-fbx" class="page fbx-page">
       <div class="sub-toolbar">
         <div class="tb-group">
-          <button id="fbx-btn-pick" class="m3-tonal-btn" title="选择要转换的 .blend 工程文件">
+          <button id="fbx-btn-pick" class="m3-tonal-btn" data-i18n-title="fbx.pickTitle" title="选择要转换的 .blend 工程文件">
             <svg class="tb-icon c-green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9.5" fill="currentColor" fill-opacity=".14"/><path d="M12 8v8M8 12h8"/></svg>
-            <span>选择 .blend</span>
+            <span data-i18n="fbx.pick">选择 .blend</span>
           </button>
           <span class="tb-sep"></span>
-          <button id="fbx-btn-clear" class="m3-ghost-btn danger-ghost" disabled>清空</button>
+          <button id="fbx-btn-clear" class="m3-ghost-btn danger-ghost" data-i18n="fbx.clear" disabled>清空</button>
         </div>
-        <span class="r-tb-hint">自动将前置自定义节点组（如 高性能产品细节）基础色/粗糙度/法向迁移至原理化 BSDF · 应用修改器 · 预览确认后打包导出 FBX + BLEND + textures/</span>
+        <span class="r-tb-hint" data-i18n="fbx.tbHint">自动将前置自定义节点组（如 高性能产品细节）基础色/粗糙度/法向迁移至原理化 BSDF · 应用修改器 · 预览确认后打包导出 FBX + BLEND + textures/</span>
       </div>
 
       <main class="workspace">
@@ -669,17 +680,17 @@
             <div id="fbx-drop-overlay" class="drop-overlay hidden">
               <div class="drop-overlay-card">
                 <div class="drop-icon">📦</div>
-                <div class="drop-title">松开鼠标载入 .blend 工程</div>
-                <div class="drop-sub">全程只读原文件，绝不改动源 .blend</div>
+                <div class="drop-title" data-i18n="fbx.dropTitle">松开鼠标载入 .blend 工程</div>
+                <div class="drop-sub" data-i18n="fbx.dropSub">全程只读原文件，绝不改动源 .blend</div>
               </div>
             </div>
             <div id="fbx-empty" class="empty-state">
               <svg class="empty-cube" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><polygon points="24 5 41 14.5 41 33.5 24 43 7 33.5 7 14.5" fill="currentColor" fill-opacity=".08"/><path d="M24 24l17-9.5M24 24v19M24 24L7 14.5"/></svg>
-              <div class="empty-title">拖入 .blend 工程，先预览材质迁移效果再确认导出 FBX 套件</div>
-              <div class="empty-sub">保留右侧「原理化 BSDF」，自动迁移左侧节点组基础色 / 粗糙度 / 法向及贴图并清理节点组</div>
+              <div class="empty-title" data-i18n="fbx.emptyTitle">拖入 .blend 工程，先预览材质迁移效果再确认导出 FBX 套件</div>
+              <div class="empty-sub" data-i18n="fbx.emptySub">保留右侧「原理化 BSDF」，自动迁移左侧节点组基础色 / 粗糙度 / 法向及贴图并清理节点组</div>
             </div>
             <div id="fbx-preview-wrap" class="fbx-preview-wrap hidden">
-              <img id="fbx-preview-img" class="fbx-preview-img" alt="材质预览图" />
+              <img id="fbx-preview-img" class="fbx-preview-img" alt="Material Preview" />
               <div id="fbx-preview-badges" class="fbx-preview-badges"></div>
             </div>
             <div id="fbx-loading" class="fbx-loading hidden">
@@ -691,39 +702,39 @@
           <div class="queue-footer">
             <span id="fbx-footer-status" class="queue-count">未选择 .blend 文件</span>
             <div class="queue-footer-right">
-              <button id="fbx-btn-preview" class="m3-outline-btn" disabled>1. 迁移材质并生成预览</button>
-              <button id="fbx-btn-export" class="m3-filled-btn" disabled>2. 确认导出 FBX 套件</button>
+              <button id="fbx-btn-preview" class="m3-outline-btn" data-i18n="fbx.btnPreview" disabled>1. 迁移材质并生成预览</button>
+              <button id="fbx-btn-export" class="m3-filled-btn" data-i18n="fbx.btnExport" disabled>2. 确认导出 FBX 套件</button>
             </div>
           </div>
         </section>
 
         <aside class="sidebar m3-card">
-          <div class="r-side-head">材质迁移与套件输出</div>
+          <div class="r-side-head" data-i18n="fbx.sideHead">材质迁移与套件输出</div>
           <div class="tab-panel active">
             <div class="field-stack">
-              <label>当前工程</label>
-              <div id="fbx-src-box" class="preview-name-box"><span class="preview-name-label">源 .blend 文件（只读不改）</span><code id="fbx-src-name">未选择</code></div>
+              <label data-i18n="fbx.curProject">当前工程</label>
+              <div id="fbx-src-box" class="preview-name-box"><span class="preview-name-label" data-i18n="fbx.srcLabel">源 .blend 文件（只读不改）</span><code id="fbx-src-name">未选择</code></div>
             </div>
 
             <div class="field-stack">
-              <label for="fbx-inp-out-dir">导出父目录（将自动新建 <code>&lt;名称&gt;_FBX/</code>）</label>
+              <label for="fbx-inp-out-dir" data-i18n-html="fbx.outParent">导出父目录（将自动新建 <code>&lt;名称&gt;_FBX/</code>）</label>
               <div class="dir-picker-row">
-                <input id="fbx-inp-out-dir" type="text" class="m3-input" placeholder="默认导出到 .blend 同目录" readonly />
-                <button id="fbx-btn-pick-dir" type="button" class="m3-outline-btn">浏览</button>
+                <input id="fbx-inp-out-dir" type="text" class="m3-input" data-i18n-ph="fbx.outPh" placeholder="默认导出到 .blend 同目录" readonly />
+                <button id="fbx-btn-pick-dir" type="button" class="m3-outline-btn" data-i18n="dec.browse">浏览</button>
               </div>
-              <p class="helper-note">导出文件夹包含：内嵌贴图 <code>.fbx</code>、打包内嵌 <code>.blend</code> 与 <code>textures/</code> 贴图集。</p>
+              <p class="helper-note" data-i18n-html="fbx.outNote">导出文件夹包含：内嵌贴图 <code>.fbx</code>、打包内嵌 <code>.blend</code> 与 <code>textures/</code> 贴图集。</p>
             </div>
 
             <hr class="divider" />
-            <div class="section-title">材质迁移明细</div>
+            <div class="section-title" data-i18n="fbx.matDetails">材质迁移明细</div>
             <div id="fbx-mat-list" class="fbx-mat-list">
               <div class="helper-note">点击「1. 迁移材质并生成预览」后显示每个材质的迁移通道与移除节点组。</div>
             </div>
 
             <div id="fbx-result-box" class="fbx-result-box hidden">
-              <div class="fbx-res-title">✓ FBX 套件导出成功</div>
+              <div class="fbx-res-title" data-i18n="fbx.resOk">✓ FBX 套件导出成功</div>
               <div id="fbx-res-meta" class="fbx-res-meta"></div>
-              <button id="fbx-btn-open-bundle" type="button" class="m3-tonal-btn sm accent-tonal" style="width:100%">打开导出文件夹</button>
+              <button id="fbx-btn-open-bundle" type="button" class="m3-tonal-btn sm accent-tonal" style="width:100%" data-i18n="fbx.openBundle">打开导出文件夹</button>
             </div>
           </div>
         </aside>
@@ -734,31 +745,31 @@
   <!-- Manual LAN Node Modal -->
   <div id="modal-lan-ip" class="modal-backdrop hidden">
     <div class="modal-card custom-size-card">
-      <div class="modal-header"><span>手动连接局域网渲染电脑</span><button id="btn-lan-ip-x" class="modal-close">×</button></div>
+      <div class="modal-header"><span data-i18n="lanIp.title">手动连接局域网渲染电脑</span><button id="btn-lan-ip-x" class="modal-close">×</button></div>
       <div class="settings-body">
-        <div class="field-stack"><label for="inp-lan-ip">对方局域网 IP 地址</label><input id="inp-lan-ip" type="text" class="m3-input" placeholder="例如 192.168.1.88" /></div>
-        <div class="field-stack"><label for="inp-lan-port">TCP 端口（默认 45822）</label><input id="inp-lan-port" type="number" class="m3-input" value="45822" /></div>
+        <div class="field-stack"><label for="inp-lan-ip" data-i18n="lanIp.ip">对方局域网 IP 地址</label><input id="inp-lan-ip" type="text" class="m3-input" placeholder="192.168.1.88" /></div>
+        <div class="field-stack"><label for="inp-lan-port" data-i18n="lanIp.port">TCP 端口（默认 45822）</label><input id="inp-lan-port" type="number" class="m3-input" value="45822" /></div>
         <p id="lan-ip-msg" class="helper-note">提示：对方需打开 MeshMate 开启“开放本机接收”或运行 <code>mesh-mate.exe --render-node</code>。</p>
       </div>
-      <div class="modal-footer"><button id="btn-lan-ip-cancel" class="m3-outline-btn">取消</button><button id="btn-lan-ip-ok" class="m3-filled-btn sm">探测并添加</button></div>
+      <div class="modal-footer"><button id="btn-lan-ip-cancel" class="m3-outline-btn" data-i18n="lanIp.cancel">取消</button><button id="btn-lan-ip-ok" class="m3-filled-btn sm" data-i18n="lanIp.ok">探测并添加</button></div>
     </div>
   </div>
 
   <!-- Modals -->
   <div id="modal-summary" class="modal-backdrop hidden">
     <div class="modal-card summary-card">
-      <div class="modal-header"><span>MeshMate · 模助</span><button id="btn-summary-x" class="modal-close">×</button></div>
+      <div class="modal-header"><span>MeshMate</span><button id="btn-summary-x" class="modal-close">×</button></div>
       <div class="summary-content">
         <svg class="summary-emblem" viewBox="0 0 64 64" fill="none"><circle cx="32" cy="32" r="30" fill="var(--md-primary)"/><polygon points="32 13 48 22.2 48 41.8 32 51 16 41.8 16 22.2" fill="#FFF" fill-opacity=".16" stroke="#FFF" stroke-width="2.4" stroke-linejoin="round"/><path d="M32 32l16-9.8M32 32v19M32 32L16 22.2" stroke="#FFF" stroke-width="2.2" stroke-linejoin="round"/></svg>
         <div class="summary-stats">
           <div id="summary-heading" class="summary-heading">精简完成！</div>
-          <div class="summary-line">文件总数：<strong id="sum-count">0</strong></div>
-          <div class="summary-line">原始大小：<strong id="sum-in">0 B</strong></div>
-          <div class="summary-line">精简大小：<strong id="sum-out">0 B</strong></div>
-          <div class="summary-line">节省了：<strong id="sum-saved">0 B (0%)</strong></div>
+          <div class="summary-line"><span data-i18n="sum.count">文件总数：</span><strong id="sum-count">0</strong></div>
+          <div class="summary-line"><span data-i18n="sum.in">原始大小：</span><strong id="sum-in">0 B</strong></div>
+          <div class="summary-line"><span data-i18n="sum.out">精简大小：</span><strong id="sum-out">0 B</strong></div>
+          <div class="summary-line"><span data-i18n="sum.saved">节省了：</span><strong id="sum-saved">0 B (0%)</strong></div>
         </div>
       </div>
-      <div class="modal-footer"><button id="btn-summary-open" class="m3-outline-btn">打开输出目录</button><button id="btn-summary-ok" class="m3-filled-btn sm">确定</button></div>
+      <div class="modal-footer"><button id="btn-summary-open" class="m3-outline-btn" data-i18n="sum.openDir">打开输出目录</button><button id="btn-summary-ok" class="m3-filled-btn sm" data-i18n="sum.ok">确定</button></div>
     </div>
   </div>
 
@@ -766,38 +777,76 @@
   <div id="modal-settings" class="modal-backdrop hidden">
     <div class="modal-card settings-card">
       <div class="modal-header">
-        <span>设置</span>
+        <span data-i18n="set.title">设置</span>
         <div class="m3-seg sm-seg">
-          <button class="s-tab-btn active" data-stab="general">常规</button>
-          <button class="s-tab-btn" data-stab="hotkeys">快捷键</button>
-          <button class="s-tab-btn" data-stab="mcp">MCP 接入</button>
+          <button class="s-tab-btn active" data-stab="general" data-i18n="set.tabGeneral">常规</button>
+          <button class="s-tab-btn" data-stab="hotkeys" data-i18n="set.tabHotkeys">快捷键</button>
+          <button class="s-tab-btn" data-stab="mcp" data-i18n="set.tabMcp">MCP 接入</button>
         </div>
         <button id="btn-settings-x" class="modal-close">×</button>
       </div>
       <div id="stab-general" class="settings-body stab-panel active">
+        <div class="form-row">
+          <label for="sel-language" data-i18n="set.language">界面语言 / Language</label>
+          <select id="sel-language" class="m3-select" style="width:170px">
+            <option value="zh-CN">简体中文</option>
+            <option value="en">English</option>
+          </select>
+        </div>
+        <div class="helper-note" style="margin-top:-6px" data-i18n="set.langNote">切换后全界面即时生效，无需重启软件。</div>
+        <hr class="divider" />
+
+        <div class="section-title" data-i18n="set.pcSection">3D 点云汇聚入场特效</div>
+        <div class="fx-settings-box">
+          <label class="m3-switch sm-sw">
+            <input id="chk-pc-fx" type="checkbox" checked />
+            <span class="m3-switch-track"><span class="m3-switch-thumb"></span></span>
+            <span data-i18n="set.pcEnable">开启点云汇聚入场动画</span>
+          </label>
+          <div class="helper-note" style="margin:0" data-i18n="set.pcEnableNote">载入、替换或复制模型时触发螺旋星云点云汇聚成型，动画期间随时可旋转缩放视角。</div>
+          <div id="pc-fx-sub" class="fx-sub-grid">
+            <div class="field-stack">
+              <label for="sel-pc-style" data-i18n="set.pcStyle">视觉风格</label>
+              <select id="sel-pc-style" class="m3-select">
+                <option value="adaptive" data-i18n="set.pcStyleAdaptive">智能适配画布（不闪屏）</option>
+                <option value="night" data-i18n="set.pcStyleNight">夜空电影过渡</option>
+              </select>
+            </div>
+            <div class="field-stack">
+              <label for="sel-pc-speed" data-i18n="set.pcSpeed">动画节奏</label>
+              <select id="sel-pc-speed" class="m3-select">
+                <option value="fast" data-i18n="set.pcSpeedFast">极速 (0.7s)</option>
+                <option value="standard" selected data-i18n="set.pcSpeedStd">标准 (1.2s)</option>
+                <option value="cinematic" data-i18n="set.pcSpeedCine">电影 (1.9s)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <hr class="divider" />
+
         <div class="field-stack">
-          <label for="inp-blender-path">Blender 可执行文件（选择 blender.exe 或 blender-launcher.exe 均可）</label>
+          <label for="inp-blender-path" data-i18n="set.blenderLabel">Blender 可执行文件（选择 blender.exe 或 blender-launcher.exe 均可）</label>
           <div class="dir-picker-row">
-            <input id="inp-blender-path" type="text" class="m3-input" placeholder="例如 C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" />
-            <button id="btn-browse-blender" type="button" class="m3-outline-btn">浏览</button>
-            <button id="btn-autodetect-blender" type="button" class="m3-outline-btn">自动检测</button>
+            <input id="inp-blender-path" type="text" class="m3-input" placeholder="C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" />
+            <button id="btn-browse-blender" type="button" class="m3-outline-btn" data-i18n="dec.browse">浏览</button>
+            <button id="btn-autodetect-blender" type="button" class="m3-outline-btn" data-i18n="set.autoDetect">自动检测</button>
           </div>
           <div id="settings-blender-msg" class="helper-note"></div>
         </div>
         <hr class="divider" />
         <div class="form-row">
-          <label for="inp-min-ratio">最小安全塌陷比率下限</label>
+          <label for="inp-min-ratio" data-i18n="set.minRatio">最小安全塌陷比率下限</label>
           <input id="inp-min-ratio" type="number" class="m3-input narrow-input" min="0.001" max="0.2" step="0.001" value="0.005" />
         </div>
         <hr class="divider" />
-        <div class="section-title">在线更新（GitHub Releases）</div>
+        <div class="section-title" data-i18n="set.updateSection">在线更新（GitHub Releases）</div>
         <div class="update-settings-box">
           <div class="form-row">
-            <span class="upd-ver-label">当前版本：<strong id="settings-cur-version">v5.1.0</strong></span>
-            <button id="btn-check-update" type="button" class="m3-tonal-btn sm accent-tonal">检查更新</button>
+            <span class="upd-ver-label"><span data-i18n="set.curVer">当前版本：</span><strong id="settings-cur-version">v5.2.0</strong></span>
+            <button id="btn-check-update" type="button" class="m3-tonal-btn sm accent-tonal" data-i18n="set.checkUpdate">检查更新</button>
           </div>
           <div class="field-stack">
-            <label for="inp-github-repo">GitHub 仓库（<code>owner/repo</code>，默认 <code>iziheng01-oss/MeshMate</code>）</label>
+            <label for="inp-github-repo" data-i18n-html="set.repoLabel">GitHub 仓库（<code>owner/repo</code>，默认 <code>iziheng01-oss/MeshMate</code>）</label>
             <input id="inp-github-repo" type="text" class="m3-input" placeholder="iziheng01-oss/MeshMate" />
           </div>
           <div id="settings-update-msg" class="helper-note">启动时将自动静默检测 GitHub 最新 Release。</div>
@@ -805,46 +854,46 @@
       </div>
       <div id="stab-hotkeys" class="settings-body stab-panel">
         <div class="form-row">
-          <span class="helper-note" style="margin:0">点击任意按键胶囊后直接按下新快捷键（支持 Ctrl / Shift / Alt 组合）</span>
-          <button id="btn-hk-reset" type="button" class="m3-outline-btn sm">恢复默认</button>
+          <span class="helper-note" style="margin:0" data-i18n="set.hkHint">点击任意按键胶囊后直接按下新快捷键（支持 Ctrl / Shift / Alt 组合）</span>
+          <button id="btn-hk-reset" type="button" class="m3-outline-btn sm" data-i18n="set.hkReset">恢复默认</button>
         </div>
         <div id="hk-list" class="hk-list"></div>
       </div>
       <div id="stab-mcp" class="settings-body stab-panel">
         <div class="form-row">
-          <label>MCP Server 配置（Antigravity / Cursor / Claude）</label>
-          <button id="btn-copy-mcp" type="button" class="m3-tonal-btn sm">复制 MCP 配置 JSON</button>
+          <label data-i18n="set.mcpLabel">MCP Server 配置（Antigravity / Cursor / Claude）</label>
+          <button id="btn-copy-mcp" type="button" class="m3-tonal-btn sm" data-i18n="set.copyMcp">复制 MCP 配置 JSON</button>
         </div>
         <pre id="mcp-snippet-box" class="mcp-code-box"></pre>
-        <p class="helper-note">同一份 <code>mesh-mate.exe --mcp</code> 零依赖运行，提供 <code>meshlite_inspect_mesh</code>、<code>meshlite_decimate</code>、<code>meshlite_merge_decimate</code>、<code>meshlite_preview</code> 四个工具。</p>
+        <p class="helper-note" data-i18n-html="set.mcpNote">同一份 <code>mesh-mate.exe --mcp</code> 零依赖运行，提供 <code>meshlite_inspect_mesh</code>、<code>meshlite_decimate</code>、<code>meshlite_merge_decimate</code>、<code>meshlite_preview</code> 四个工具。</p>
       </div>
-      <div class="modal-footer"><button id="btn-settings-cancel" class="m3-outline-btn">取消</button><button id="btn-settings-save" class="m3-filled-btn sm">保存</button></div>
+      <div class="modal-footer"><button id="btn-settings-cancel" class="m3-outline-btn" data-i18n="set.cancel">取消</button><button id="btn-settings-save" class="m3-filled-btn sm" data-i18n="set.save">保存</button></div>
     </div>
   </div>
 
   <div id="modal-multi-import" class="modal-backdrop hidden">
     <div class="modal-card multi-card">
-      <div class="modal-header"><span>导入多个模型</span><button id="btn-multi-x" class="modal-close">×</button></div>
+      <div class="modal-header"><span data-i18n="multi.title">导入多个模型</span><button id="btn-multi-x" class="modal-close">×</button></div>
       <div class="settings-body">
         <div id="multi-import-desc" class="multi-desc"></div>
         <div id="multi-preview-list" class="multi-preview-list"></div>
         <div class="field-stack">
-          <label for="inp-merge-name">合并后名称（选择「合并在一起精简」时生效）</label>
+          <label for="inp-merge-name" data-i18n="multi.mergeName">合并后名称（选择「合并在一起精简」时生效）</label>
           <input id="inp-merge-name" type="text" class="m3-input" />
-          <p class="helper-note">保持各模型原始世界坐标并纯 Join 为单一纯白模，输出至首个文件同目录。</p>
+          <p class="helper-note" data-i18n="multi.mergeNote">保持各模型原始世界坐标并纯 Join 为单一纯白模，输出至首个文件同目录。</p>
         </div>
       </div>
       <div class="modal-footer">
-        <button id="btn-multi-cancel" class="m3-outline-btn">取消</button>
-        <button id="btn-import-separate" class="m3-outline-btn">单独每个精简</button>
-        <button id="btn-import-merge" class="m3-filled-btn sm">合并在一起精简</button>
+        <button id="btn-multi-cancel" class="m3-outline-btn" data-i18n="set.cancel">取消</button>
+        <button id="btn-import-separate" class="m3-outline-btn" data-i18n="multi.separate">单独每个精简</button>
+        <button id="btn-import-merge" class="m3-filled-btn sm" data-i18n="multi.merge">合并在一起精简</button>
       </div>
     </div>
   </div>
 
   <div id="modal-custom-size" class="modal-backdrop hidden">
     <div class="modal-card custom-size-card">
-      <div class="modal-header"><span>设置单模型专属目标大小</span><button id="btn-custom-x" class="modal-close">×</button></div>
+      <div class="modal-header"><span data-i18n="csize.title">设置单模型专属目标大小</span><button id="btn-custom-x" class="modal-close">×</button></div>
       <div class="settings-body">
         <div id="custom-size-title" class="multi-desc"></div>
         <div class="size-input-row">
@@ -856,12 +905,12 @@
           <button type="button" class="m3-chip custom-preset" data-size="70" data-unit="MB">70 MB</button>
           <button type="button" class="m3-chip custom-preset" data-size="100" data-unit="MB">100 MB</button>
         </div>
-        <p class="helper-note">专属大小优先级高于全局设置（含比率模式）；修改已完成项将重置为待精简。</p>
+        <p class="helper-note" data-i18n="csize.note">专属大小优先级高于全局设置（含比率模式）；修改已完成项将重置为待精简。</p>
       </div>
       <div class="modal-footer">
-        <button id="btn-custom-reset" class="m3-outline-btn">恢复默认</button>
-        <button id="btn-custom-cancel" class="m3-outline-btn">取消</button>
-        <button id="btn-custom-save" class="m3-filled-btn sm">确定</button>
+        <button id="btn-custom-reset" class="m3-outline-btn" data-i18n="csize.reset">恢复默认</button>
+        <button id="btn-custom-cancel" class="m3-outline-btn" data-i18n="set.cancel">取消</button>
+        <button id="btn-custom-save" class="m3-filled-btn sm" data-i18n="sum.ok">确定</button>
       </div>
     </div>
   </div>
@@ -870,42 +919,42 @@
   <div id="modal-update" class="modal-backdrop hidden">
     <div class="modal-card update-card">
       <div class="modal-header">
-        <span>发现 MeshMate 新版本</span>
+        <span data-i18n="upd.title">发现 MeshMate 新版本</span>
         <button id="btn-update-x" class="modal-close">×</button>
       </div>
       <div class="settings-body">
         <div class="update-hero">
           <div class="update-ver-row">
-            <span id="upd-cur-ver" class="r-badge">v5.1.0</span>
+            <span id="upd-cur-ver" class="r-badge">v5.2.0</span>
             <span class="upd-ver-arrow">→</span>
-            <span id="upd-new-ver" class="upd-new-badge">v5.2.0</span>
+            <span id="upd-new-ver" class="upd-new-badge">v5.3.0</span>
             <span id="upd-asset-size" class="helper-note" style="margin:0 0 0 auto"></span>
           </div>
           <div id="upd-release-title" class="update-title"></div>
         </div>
-        <div class="section-title">更新日志</div>
+        <div class="section-title" data-i18n="upd.notes">更新日志</div>
         <pre id="upd-release-notes" class="update-notes-box"></pre>
         <div id="upd-status-msg" class="helper-note"></div>
       </div>
       <div class="modal-footer">
-        <button id="btn-update-later" class="m3-outline-btn">稍后再说</button>
-        <button id="btn-update-install" class="m3-filled-btn sm">立即下载并更新</button>
+        <button id="btn-update-later" class="m3-outline-btn" data-i18n="upd.later">稍后再说</button>
+        <button id="btn-update-install" class="m3-filled-btn sm" data-i18n="upd.install">立即下载并更新</button>
       </div>
     </div>
   </div>
 
   <div id="row-context-menu" class="context-menu hidden" role="menu">
-    <button id="ctx-view-3d" class="ctx-item" type="button">在 3D 查看器中打开</button>
-    <button id="ctx-custom-size" class="ctx-item" type="button">设置专属大小...</button>
-    <button id="ctx-rerun" class="ctx-item" type="button">重新精简此项</button>
+    <button id="ctx-view-3d" class="ctx-item" type="button" data-i18n="ctx.view3d">在 3D 查看器中打开</button>
+    <button id="ctx-custom-size" class="ctx-item" type="button" data-i18n="ctx.customSize">设置专属大小...</button>
+    <button id="ctx-rerun" class="ctx-item" type="button" data-i18n="ctx.rerun">重新精简此项</button>
     <div class="ctx-sep"></div>
-    <button id="ctx-locate-src" class="ctx-item" type="button">定位源文件</button>
-    <button id="ctx-locate-out" class="ctx-item" type="button">定位导出结果</button>
+    <button id="ctx-locate-src" class="ctx-item" type="button" data-i18n="ctx.locateSrc">定位源文件</button>
+    <button id="ctx-locate-out" class="ctx-item" type="button" data-i18n="ctx.locateOut">定位导出结果</button>
     <div class="ctx-sep"></div>
-    <button id="ctx-preview-src" class="ctx-item" type="button">Blender 预览源文件</button>
-    <button id="ctx-preview-out" class="ctx-item" type="button">Blender 预览导出结果</button>
+    <button id="ctx-preview-src" class="ctx-item" type="button" data-i18n="ctx.previewSrc">Blender 预览源文件</button>
+    <button id="ctx-preview-out" class="ctx-item" type="button" data-i18n="ctx.previewOut">Blender 预览导出结果</button>
     <div class="ctx-sep"></div>
-    <button id="ctx-remove" class="ctx-item danger" type="button">移除此项</button>
+    <button id="ctx-remove" class="ctx-item danger" type="button" data-i18n="ctx.remove">移除此项</button>
   </div>
 
   <script type="module" src="/src/main.js"></script>
