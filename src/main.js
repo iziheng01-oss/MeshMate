@@ -5,10 +5,20 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { Viewer3D } from './viewer.js';
 import { setLang, t } from './i18n.js';
+import {
+  renderSafeMarkdown,
+  initTooltips,
+  hideTooltip,
+  showToast,
+  initLiquidSegments,
+  updateLiquidSegments,
+  initSpotlightGlow,
+  createCommandPalette,
+} from './ui_fx.js';
 
 const MODEL_EXTS = ['stl', 'obj', 'glb', 'gltf', 'fbx', 'ply', 'usd', 'usdc', 'usda', 'usdz', 'abc', 'blend', '3mf'];
 const VIEWER_EXTS = [...MODEL_EXTS, 'stp', 'step', 'igs', 'iges', 'brep'];
-const APP_VERSION = '5.2.0';
+const APP_VERSION = '5.3.0';
 const $ = (id) => document.getElementById(id);
 const rows = new Map();
 
@@ -16,11 +26,16 @@ const DEFAULT_HOTKEYS = {
   toggle_ortho: 'KeyB', grab: 'KeyG', rotate: 'KeyR', scale: 'KeyS', duplicate: 'Shift+KeyD',
   reset_pos: 'Alt+KeyG', reset_rot: 'Alt+KeyR', reset_scale: 'Alt+KeyS',
   measure_undo: 'Ctrl+KeyZ', blink_compare: 'Space',
+  select_all: 'KeyA', deselect_all: 'Alt+KeyA', focus_selected: 'KeyF',
+  hide_selected: 'KeyH', unhide_all: 'Alt+KeyH', isolate_selected: 'F5',
+  command_palette: 'Ctrl+KeyK', copy_screenshot: 'Ctrl+Shift+KeyC', toggle_turntable: 'KeyT',
   view_front: 'Numpad1', view_back: 'Ctrl+Numpad1', view_right: 'Numpad3', view_left: 'Ctrl+Numpad3',
   view_top: 'Numpad7', view_bottom: 'Ctrl+Numpad7', view_home: 'Home', view_iso: 'KeyI', toggle_n_panel: 'KeyN',
 };
 const HK_KEYS = [
-  'toggle_ortho', 'grab', 'rotate', 'scale', 'duplicate', 'reset_pos', 'reset_rot', 'reset_scale',
+  'command_palette', 'copy_screenshot', 'toggle_turntable', 'toggle_ortho',
+  'select_all', 'deselect_all', 'focus_selected', 'hide_selected', 'unhide_all', 'isolate_selected',
+  'grab', 'rotate', 'scale', 'duplicate', 'reset_pos', 'reset_rot', 'reset_scale',
   'measure_undo', 'blink_compare', 'toggle_n_panel',
   'view_front', 'view_back', 'view_right', 'view_left', 'view_top', 'view_bottom', 'view_home', 'view_iso',
 ];
@@ -33,13 +48,18 @@ const st = {
   lanSelf: null, lanPeers: [], selectedNodes: new Set(['local']),
   blender: { path: '', version: '', valid: false }, lastOut: '',
   pendingImport: null, editingTargetId: null, matcapsLoaded: false, matcaps: [], activeMatCap: null,
-  recordingHk: null, draftHotkeys: { ...DEFAULT_HOTKEYS }, prevSettingsLang: null,
+  recordingHk: null, draftHotkeys: { ...DEFAULT_HOTKEYS }, prevSettingsLang: null, prevSettingsUiMode: null,
   updateInfo: null, checkingUpdate: false, installingUpdate: false,
+  clip: { enabled: false, axis: 'z', ratio: 0.5, flip: false },
+  compareSplit: false, compareSplitX: 0.5,
   cfg: {
     blender_path: '', mode: 'size', target_value: 50, target_unit: 'MB', ratio: 0.5, structure: 'join',
     min_part_faces: 200, min_ratio: 0.005, same_dir: true, custom_output_dir: '', format: 'stl', suffix: '_lite',
     theme: 'light', auto_run: false, viewer_bg: 'white',
-    language: 'zh-CN', point_cloud_fx: true, point_cloud_style: 'adaptive', point_cloud_speed: 'standard',
+    language: 'zh-CN', ui_mode: 'compact',
+    point_cloud_fx: true, point_cloud_style: 'adaptive', point_cloud_speed: 'standard', point_cloud_orbit: true,
+    camera_inertia: true, zoom_to_mouse: true, auto_fade_toolbar: true,
+    show_floor_grid: false, random_part_color: false,
     lan_worker_enabled: false, lan_worker_pin: '',
     github_repo: '',
     hotkeys: { ...DEFAULT_HOTKEYS },
@@ -47,13 +67,22 @@ const st = {
 };
 let viewer = null;
 let grayOffscreenViewer = null;
+let cmdPalette = null;
 
+// ===== Formatting & Helper Utilities =====
 const fmtB = (b) => b == null || Number.isNaN(b) ? '-' : `${b < 0 ? '-' : ''}${Math.abs(b) >= 1024 ** 3 ? (Math.abs(b) / 1024 ** 3).toFixed(2) + ' GB' : Math.abs(b) >= 1024 ** 2 ? (Math.abs(b) / 1024 ** 2).toFixed(2) + ' MB' : Math.abs(b) >= 1024 ? (Math.abs(b) / 1024).toFixed(1) + ' KB' : Math.abs(b) + ' B'}`;
 const fmtN = (n) => (n == null ? '-' : Number(n).toLocaleString('en-US'));
+const fmtTrisCompact = (n) => {
+  const v = Number(n) || 0;
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(2)}M`;
+  if (v >= 1_000) return `${(v / 1_000).toFixed(1)}k`;
+  return String(v);
+};
 const selItem = () => st.items.find((x) => x.id === st.selectedId) || null;
 const structVal = () => document.querySelector('input[name="structure"]:checked')?.value || 'join';
 const hideCtx = () => $('row-context-menu').classList.add('hidden');
 const hideViewerPops = () => ['v-pop-open', 'v-pop-view', 'v-pop-disp', 'v-pop-bg', 'v-pop-export', 'v-pop-save'].forEach((id) => $(id)?.classList.add('hidden'));
+const hasOpenViewerPop = () => ['v-pop-open', 'v-pop-view', 'v-pop-disp', 'v-pop-bg', 'v-pop-export', 'v-pop-save'].some((id) => $(id) && !$(id).classList.contains('hidden'));
 const itemPaths = (it) => (it.paths?.length ? it.paths : [it.path]);
 const globalTargetLabel = () => $('sel-mode').value === 'ratio'
   ? t('dyn.defaultRatio', { v: (Number($('inp-ratio').value) || 0.5).toFixed(2).replace(/0+$/, '').replace(/\.$/, '') })
@@ -63,7 +92,7 @@ const eventToCombo = (e) => ['Control', 'Shift', 'Alt', 'Meta'].includes(e.key) 
 const getHk = (a) => st.cfg.hotkeys?.[a] || DEFAULT_HOTKEYS[a] || '';
 const syncHotkeyLabels = () => document.querySelectorAll('[data-hk]').forEach((el) => (el.textContent = prettyKey(getHk(el.dataset.hk))));
 const canItemRustOnly = (it) => (it.isMerged || structVal() === 'join') && ['stl', 'same'].includes($('sel-format').value) && itemPaths(it).every((p) => p.toLowerCase().endsWith('.stl'));
-const canRunWithoutBlender = (t) => t.length > 0 && t.every(canItemRustOnly);
+const canRunWithoutBlender = (targets) => targets.length > 0 && targets.every(canItemRustOnly);
 const locate = (p) => p && invoke('open_in_explorer', { path: p }).catch((e) => log(String(e), 'err'));
 
 function writeLog(bodyId, statusId, msg, kind = '') {
@@ -76,12 +105,33 @@ function writeLog(bodyId, statusId, msg, kind = '') {
 const log = (m, k = '') => writeLog('log-body', 'log-live-status', m, k);
 const rLog = (m, k = '') => writeLog('r-log-body', 'r-log-status', m, k);
 
+// ===== Theme, UI Mode & Background Sync =====
 function setTheme(theme) {
-  const t = theme === 'dark' ? 'dark' : 'light';
-  document.documentElement.setAttribute('data-theme', t);
-  $('btn-theme').textContent = t === 'dark' ? '🌙' : '☀';
-  st.cfg.theme = t;
+  const th = theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', th);
+  const btn = $('btn-theme');
+  btn?.querySelector('.ic-sun')?.classList.toggle('hidden', th === 'dark');
+  btn?.querySelector('.ic-moon')?.classList.toggle('hidden', th !== 'dark');
+  st.cfg.theme = th;
 }
+
+function toggleThemeWithBgSync() {
+  const next = st.cfg.theme === 'dark' ? 'light' : 'dark';
+  setTheme(next);
+  setViewerBg(next === 'dark' ? 'black' : 'white');
+  scheduleSave();
+  showToast(t(next === 'dark' ? 'toast.themeDark' : 'toast.themeLight'), 'info');
+}
+
+function setUiMode(mode, { toast = false } = {}) {
+  const m = mode === 'advanced' ? 'advanced' : 'compact';
+  document.documentElement.dataset.uiMode = m;
+  st.cfg.ui_mode = m;
+  if ($('sel-ui-mode')) $('sel-ui-mode').value = m;
+  requestAnimationFrame(() => updateLiquidSegments());
+  if (toast) showToast(t(m === 'compact' ? 'toast.uiCompact' : 'toast.uiAdvanced'), 'info');
+}
+
 function setViewerBg(bg) {
   const m = ['white', 'transparent', 'black', 'blue', 'slate'].includes(bg) ? bg : 'white';
   st.cfg.viewer_bg = m;
@@ -91,11 +141,13 @@ function setViewerBg(bg) {
   $('v-pop-bg').querySelectorAll('.bg-opt').forEach((b) => b.classList.toggle('active', b.dataset.bg === m));
   viewer?.setBgMode(m);
 }
+
 function switchPage(page) {
   st.page = page;
-  document.querySelectorAll('.m3-seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.page === page));
+  document.querySelectorAll('.nav-seg .m3-seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.page === page));
   ['viewer', 'decimate', 'render', 'fbx'].forEach((p) => $(`page-${p}`).classList.toggle('active', page === p));
-  hideCtx(); hideViewerPops();
+  hideCtx(); hideViewerPops(); hideTooltip();
+  requestAnimationFrame(() => updateLiquidSegments());
   if (page === 'viewer') { ensureViewer(); requestAnimationFrame(() => { if (viewer?.resize()) viewer.render(); }); loadMatCapsOnce(); }
   if (page === 'render') { loadMatCapsOnce(); refreshLanPeers(); scanLanPeersSilent(); }
   if (page === 'fbx') syncFbxUI();
@@ -106,6 +158,7 @@ function applyLanguage(lang) {
   st.cfg.language = normalized;
   if ($('sel-language')) $('sel-language').value = normalized;
   refreshAllLocalizedUI();
+  requestAnimationFrame(() => updateLiquidSegments());
 }
 
 function refreshAllLocalizedUI() {
@@ -126,10 +179,18 @@ function refreshAllLocalizedUI() {
 }
 
 function syncPointCloudOptionsToViewer() {
-  viewer?.setPointCloudOptions({
+  viewer?.setPointCloudOptions?.({
     enabled: st.cfg.point_cloud_fx !== false,
     style: st.cfg.point_cloud_style || 'adaptive',
     speed: st.cfg.point_cloud_speed || 'standard',
+    orbit: st.cfg.point_cloud_orbit !== false,
+  });
+}
+
+function syncInteractionOptionsToViewer() {
+  viewer?.setInteractionOptions?.({
+    inertia: st.cfg.camera_inertia !== false,
+    zoomToMouse: st.cfg.zoom_to_mouse !== false,
   });
 }
 
@@ -138,19 +199,298 @@ function syncPcFxSubState() {
   $('pc-fx-sub')?.classList.toggle('disabled', !on);
 }
 
-// ===== 3D Viewer =====
+// ===== Async 3D Thumbnail Queue (Non-Blocking, In-Memory Cached) =====
+const thumbCache = new Map();
+const thumbQueued = new Set();
+const thumbQueue = [];
+let thumbWorkerRunning = false;
+
+const THUMB_CUBE_SVG = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><polygon points="10 3 16.2 6.5 16.2 13.5 10 17 3.8 13.5 3.8 6.5"/><path d="M10 10l6.2-3.5M10 10v7M10 10L3.8 6.5"/></svg>';
+
+function applyThumbToDom(key, dataUrl) {
+  document.querySelectorAll('.thumb-slot[data-thumb-key]').forEach((slot) => {
+    if (slot.dataset.thumbKey !== key) return;
+    slot.classList.remove('loading');
+    if (dataUrl && dataUrl !== 'err') {
+      slot.innerHTML = '';
+      const img = document.createElement('img');
+      img.src = dataUrl;
+      img.alt = '';
+      img.draggable = false;
+      slot.appendChild(img);
+    } else {
+      slot.innerHTML = THUMB_CUBE_SVG;
+    }
+  });
+}
+
+async function pumpThumbQueue() {
+  if (thumbWorkerRunning) return;
+  thumbWorkerRunning = true;
+  try {
+    while (thumbQueue.length) {
+      const path = thumbQueue.shift();
+      const key = path.toLowerCase();
+      thumbQueued.delete(key);
+      if (thumbCache.has(key)) continue;
+
+      // Skip .blend if Blender path isn't valid yet (can retry later)
+      const ext = path.split('.').pop()?.toLowerCase() || '';
+      if (ext === 'blend' && !st.blender.valid) {
+        applyThumbToDom(key, null);
+        continue;
+      }
+
+      try {
+        const gv = ensureGrayOffscreenViewer();
+        if (typeof gv?.renderThumbnailDataUrl === 'function') {
+          const url = await gv.renderThumbnailDataUrl(path, st.blender.path || '', 96);
+          if (url) {
+            thumbCache.set(key, url);
+            applyThumbToDom(key, url);
+          } else {
+            thumbCache.set(key, 'err');
+            applyThumbToDom(key, null);
+          }
+        } else {
+          applyThumbToDom(key, null);
+          break;
+        }
+      } catch {
+        thumbCache.set(key, 'err');
+        applyThumbToDom(key, null);
+      }
+
+      // Yield cleanly between thumbnails so UI stays silky responsive
+      await new Promise((r) => setTimeout(r, 45));
+    }
+  } finally {
+    thumbWorkerRunning = false;
+  }
+}
+
+function createThumbSlot(path) {
+  const slot = document.createElement('span');
+  slot.className = 'thumb-slot';
+  if (!path) {
+    slot.innerHTML = THUMB_CUBE_SVG;
+    return slot;
+  }
+  const key = path.toLowerCase();
+  slot.dataset.thumbKey = key;
+  const cached = thumbCache.get(key);
+  if (cached && cached !== 'err') {
+    const img = document.createElement('img');
+    img.src = cached;
+    img.alt = '';
+    img.draggable = false;
+    slot.appendChild(img);
+  } else if (cached === 'err') {
+    slot.innerHTML = THUMB_CUBE_SVG;
+  } else {
+    slot.classList.add('loading');
+    slot.innerHTML = THUMB_CUBE_SVG;
+    if (!thumbQueued.has(key)) {
+      thumbQueued.add(key);
+      thumbQueue.push(path);
+      setTimeout(() => pumpThumbQueue(), 60);
+    }
+  }
+  return slot;
+}
+
+// ===== Auto-Fade Cinema Toolbar =====
+let autoFadeTid = null;
+let canvasPointerActive = false;
+
+function setToolbarFaded(faded) {
+  document.querySelector('.v-float-bar')?.classList.toggle('v-auto-fade', !!faded);
+}
+
+function cancelAutoFade() {
+  clearTimeout(autoFadeTid);
+  autoFadeTid = null;
+  setToolbarFaded(false);
+}
+
+function scheduleAutoFadeIfAllowed() {
+  clearTimeout(autoFadeTid);
+  if (st.cfg.auto_fade_toolbar === false || st.page !== 'viewer' || hasOpenViewerPop()) return;
+  autoFadeTid = setTimeout(() => {
+    if (canvasPointerActive && st.cfg.auto_fade_toolbar !== false && !hasOpenViewerPop()) {
+      setToolbarFaded(true);
+    }
+  }, 1400);
+}
+
+function initAutoFadeToolbar() {
+  const canvas = $('viewer-canvas');
+  const floatBar = document.querySelector('.v-float-bar');
+  if (!canvas || !floatBar) return;
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.button === 1 || e.button === 2 || (e.button === 0 && e.altKey)) {
+      canvasPointerActive = true;
+      scheduleAutoFadeIfAllowed();
+    }
+  });
+  window.addEventListener('pointerup', () => {
+    canvasPointerActive = false;
+    cancelAutoFade();
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (e.clientY < 105) {
+      cancelAutoFade();
+    } else if (canvasPointerActive && !autoFadeTid && !floatBar.classList.contains('v-auto-fade')) {
+      scheduleAutoFadeIfAllowed();
+    }
+  }, { passive: true });
+  floatBar.addEventListener('pointerenter', cancelAutoFade);
+}
+
+// ===== 3D Viewer Controls: Clip Plane, Split Wipe, Tri Badge, Clipboard Shot =====
+function applyClipState({ notify = false } = {}) {
+  const bar = $('v-clip-bar');
+  const btn = $('v-btn-clip');
+  const moldOpen = !$('v-mold-bar')?.classList.contains('hidden');
+  btn?.classList.toggle('active', st.clip.enabled);
+  bar?.classList.toggle('hidden', !st.clip.enabled);
+  bar?.classList.toggle('stacked', moldOpen);
+  bar?.querySelectorAll('.v-clip-axis').forEach((b) => b.classList.toggle('active', b.dataset.clipAxis === st.clip.axis));
+  if ($('v-clip-slider')) $('v-clip-slider').value = String(Math.round(st.clip.ratio * 1000));
+  if ($('v-clip-val')) $('v-clip-val').textContent = `${Math.round(st.clip.ratio * 100)}%`;
+  $('v-clip-flip')?.classList.toggle('active', !!st.clip.flip);
+  viewer?.setClipPlane?.({ ...st.clip });
+  if (notify) {
+    showToast(st.clip.enabled ? t('toast.clipOn', { axis: st.clip.axis.toUpperCase() }) : t('toast.clipOff'), 'info');
+  }
+}
+
+function applyCompareSplit(enabled, x = st.compareSplitX) {
+  const canSplit = Boolean(viewer?.comparePair);
+  st.compareSplit = canSplit && Boolean(enabled);
+  st.compareSplitX = Math.max(0.05, Math.min(0.95, Number(x) || 0.5));
+  const line = $('v-split-line');
+  if (line) {
+    line.classList.toggle('hidden', !st.compareSplit);
+    line.style.left = `${(st.compareSplitX * 100).toFixed(2)}%`;
+  }
+  $('v-slot-split')?.classList.toggle('active', st.compareSplit);
+  if (st.compareSplit) {
+    $('v-slot-orig')?.classList.remove('active');
+    $('v-slot-dec')?.classList.remove('active');
+  } else if (viewer?.comparePair) {
+    $('v-slot-orig')?.classList.toggle('active', viewer.comparePair.showing === 'orig');
+    $('v-slot-dec')?.classList.toggle('active', viewer.comparePair.showing === 'dec');
+  }
+  viewer?.setCompareSplit?.(st.compareSplit, st.compareSplitX);
+}
+
+function initSplitLineDrag() {
+  const line = $('v-split-line');
+  const page = $('page-viewer');
+  if (!line || !page) return;
+  line.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    line.classList.add('dragging');
+    const updateFromClientX = (clientX) => {
+      const rect = page.getBoundingClientRect();
+      if (!rect.width) return;
+      const ratio = Math.max(0.05, Math.min(0.95, (clientX - rect.left) / rect.width));
+      applyCompareSplit(true, ratio);
+    };
+    updateFromClientX(e.clientX);
+    const onMove = (ev) => updateFromClientX(ev.clientX);
+    const onUp = () => {
+      line.classList.remove('dragging');
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  });
+}
+
+function updateTriBadge() {
+  const badge = $('v-tri-badge');
+  if (!badge || !viewer) return;
+  let stats = viewer.getSceneStats?.();
+  if (!stats) {
+    const visibleLayers = (viewer.layers || [])
+      .filter((l) => l.visible)
+      .map((l) => ({ id: l.id, name: l.name, tris: viewer.assets?.get(l.assetId)?.meta?.triCount || 0 }));
+    const totalTris = visibleLayers.reduce((s, x) => s + x.tris, 0);
+    stats = { totalTris, selectedTris: 0, visibleLayers };
+  }
+  if (!stats.visibleLayers?.length || stats.totalTris <= 0) {
+    badge.classList.add('hidden');
+    return;
+  }
+  badge.classList.remove('hidden');
+  badge.textContent = `${fmtTrisCompact(stats.totalTris)} △`;
+  const lines = [t('toast.triTipHeader', { total: fmtN(stats.totalTris) })];
+  stats.visibleLayers.slice(0, 12).forEach((l) => {
+    lines.push(`• ${l.name}: ${fmtN(l.tris)} △`);
+  });
+  if (stats.visibleLayers.length > 12) lines.push(`… +${stats.visibleLayers.length - 12}`);
+  badge.dataset.tip = lines.join('\n');
+}
+
+async function doCopyClipboardShot() {
+  const v = ensureViewer();
+  if (!v.getVisibleLayers().length) {
+    showToast(t('dyn.needVisExport'), 'warn');
+    return;
+  }
+  try {
+    if (typeof v.exportClipboardShot !== 'function') throw new Error('exportClipboardShot unavailable');
+    const r = await v.exportClipboardShot(2);
+    showToast(t('toast.copiedShot', { ms: r?.elapsedMs ?? 0 }), 'success');
+  } catch (e) {
+    showToast(t('toast.copyShotFail', { err: e }), 'error');
+  }
+}
+
+// ===== 3D Viewer Instance =====
 function syncToolButtons(tool) {
   document.querySelectorAll('.v-tool-btn[data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
 }
+
 function ensureViewer() {
   if (viewer) return viewer;
   viewer = new Viewer3D($('viewer-canvas'), $('viewer-hud'), {
-    onMeasureChange: (l) => { $('v-btn-measure-clear').classList.toggle('hidden', !l.length); $('v-btn-measure-undo').classList.toggle('hidden', !l.length && !viewer?.pendingPt); },
+    onMeasureChange: (l) => {
+      $('v-btn-measure-clear').classList.toggle('hidden', !l.length);
+      $('v-btn-measure-undo').classList.toggle('hidden', !l.length && !viewer?.pendingPt);
+    },
     onMoldStats: (s) => {
       $('v-mold-stats').textContent = t('dyn.moldStats', { f: s.front_pct, b: s.back_pct, z: s.zero_pct })
         + (viewer.shadowUndercut ? t('dyn.moldTrap', { t: s.trapped_pct, ms: s.elapsed_ms }) : '');
     },
-    onSceneChange: syncViewerPanels, onTransformChange: syncTransformInputs, onToolChange: syncToolButtons,
+    onSceneChange: syncViewerPanels,
+    onTransformChange: syncTransformInputs,
+    onToolChange: syncToolButtons,
+    onBoxSelectChange: (rect) => {
+      const box = $('v-box-select');
+      if (!box) return;
+      if (!rect) return box.classList.add('hidden');
+      const x = Math.min(rect.x0, rect.x1);
+      const y = Math.min(rect.y0, rect.y1);
+      const w = Math.abs(rect.x1 - rect.x0);
+      const h = Math.abs(rect.y1 - rect.y0);
+      box.style.left = `${x}px`;
+      box.style.top = `${y}px`;
+      box.style.width = `${w}px`;
+      box.style.height = `${h}px`;
+      box.classList.remove('hidden');
+    },
+    onTurntableChange: (on) => {
+      $('v-btn-turntable')?.classList.toggle('active', !!on);
+    },
     onModalOpChange: (op) => {
       const p = $('v-modal-op-pill');
       if (!op) return p.classList.add('hidden');
@@ -162,6 +502,9 @@ function ensureViewer() {
   });
   viewer.setBgMode(st.cfg.viewer_bg || 'white');
   syncPointCloudOptionsToViewer();
+  syncInteractionOptionsToViewer();
+  viewer.setShowFloorGrid?.(!!st.cfg.show_floor_grid);
+  viewer.setRandomPartColor?.(!!st.cfg.random_part_color);
   return viewer;
 }
 
@@ -183,7 +526,9 @@ function syncViewerPanels() {
   if (!viewer) return;
   $('viewer-empty').classList.toggle('hidden', viewer.layers.length > 0);
   $('v-compare-group').classList.toggle('hidden', !viewer.comparePair);
-  if (viewer.comparePair) {
+  if (!viewer.comparePair && st.compareSplit) {
+    applyCompareSplit(false, st.compareSplitX);
+  } else if (viewer.comparePair && !st.compareSplit) {
     $('v-slot-orig').classList.toggle('active', viewer.comparePair.showing === 'orig');
     $('v-slot-dec').classList.toggle('active', viewer.comparePair.showing === 'dec');
   }
@@ -199,9 +544,9 @@ function syncViewerPanels() {
     const inActiveCol = viewer.selectedCollectionId && l.collectionId === viewer.selectedCollectionId;
     const isSel = viewer.isLayerSelected ? viewer.isLayerSelected(l.id) : selIdSet.has(l.id);
     row.className = `vl-item${(isSel || inActiveCol) ? ' active' : ''}${l.visible ? '' : ' hidden-layer'}`;
-    row.title = t('dyn.layerTitle');
-    row.innerHTML = `<input type="checkbox" class="vl-chk" ${st.checkedLayerIds.has(l.id) ? 'checked' : ''} title="${t('dyn.chkTitle')}" /><button class="vl-eye" title="${t('dyn.eyeTitle')}">${l.visible ? '👁' : '🙈'}</button><span class="vl-name"></span><button class="vl-del" title="${t('dyn.delTitle')}">✕</button>`;
-    const nm = row.querySelector('.vl-name'); nm.textContent = l.name; nm.title = l.path || l.name;
+    row.dataset.tip = t('dyn.layerTitle');
+    row.innerHTML = `<input type="checkbox" class="vl-chk" ${st.checkedLayerIds.has(l.id) ? 'checked' : ''} data-tip="${t('dyn.chkTitle')}" /><button class="vl-eye" data-tip="${t('dyn.eyeTitle')}">${l.visible ? '👁' : '🙈'}</button><span class="vl-name"></span><button class="vl-del" data-tip="${t('dyn.delTitle')}">✕</button>`;
+    const nm = row.querySelector('.vl-name'); nm.textContent = l.name; nm.dataset.tip = l.path || l.name;
     row.querySelector('.vl-chk').onclick = (e) => {
       e.stopPropagation();
       if (e.target.checked) st.checkedLayerIds.add(l.id); else st.checkedLayerIds.delete(l.id);
@@ -221,7 +566,7 @@ function syncViewerPanels() {
     card.className = `vl-col-card${viewer.selectedCollectionId === col.id ? ' active' : ''}`;
     const hd = document.createElement('div');
     hd.className = 'vl-col-head';
-    hd.innerHTML = `<button class="vl-eye" data-a="exp" title="${t('dyn.colExpTitle')}">${col.expanded ? '▾' : '▸'}</button><button class="vl-eye" data-a="vis" title="${t('dyn.colVisTitle')}">${allVis ? '👁' : '🙈'}</button><span class="vl-name">📁 ${col.name} (${members.length})</span><button class="vl-mini-btn" data-a="ungroup" title="${t('dyn.colUngroupTitle')}">${t('dyn.colUngroup')}</button>`;
+    hd.innerHTML = `<button class="vl-eye" data-a="exp" data-tip="${t('dyn.colExpTitle')}">${col.expanded ? '▾' : '▸'}</button><button class="vl-eye" data-a="vis" data-tip="${t('dyn.colVisTitle')}">${allVis ? '👁' : '🙈'}</button><span class="vl-name">📁 ${col.name} (${members.length})</span><button class="vl-mini-btn" data-a="ungroup" data-tip="${t('dyn.colUngroupTitle')}">${t('dyn.colUngroup')}</button>`;
     hd.onclick = () => viewer.selectCollection(col.id);
     hd.querySelector('[data-a="exp"]').onclick = (e) => { e.stopPropagation(); viewer.toggleCollectionExpanded(col.id); };
     hd.querySelector('[data-a="vis"]').onclick = (e) => { e.stopPropagation(); viewer.toggleCollectionVisible(col.id); };
@@ -246,6 +591,8 @@ function syncViewerPanels() {
   const isMultiSel = viewer.isActiveMultiIndependent?.() ?? (!colObj && selIds.length >= 2);
   $('vl-scope-badge').textContent = colObj ? t('dyn.scopeCol', { n: grp.length }) : isMultiSel ? t('dyn.scopeMulti', { n: selIds.length }) : sel ? t('dyn.scopeSingle') : '';
   syncTransformInputs();
+  updateTriBadge();
+
   const m = sel && viewer.assets.get(sel.assetId)?.meta;
   const b = sel && (colObj ? viewer.getActiveBbox?.() : viewer.getLayerWorldBbox?.(sel));
   const dimsStr = b ? [0, 1, 2].map((k) => ((b.max[k] - b.min[k]) * viewer.unitScale).toFixed(2)).join('×') : '';
@@ -323,9 +670,9 @@ async function loadMatCapsOnce(force = false) {
         rSel.appendChild(opt);
       });
     }
-    $('v-mc-count').textContent = list.length ? `(${list.length})` : '(内置灰泥)';
-    const mk = (title, html, bg, mcObj, idx) => {
-      const b = document.createElement('button'); b.className = 'mc-ball'; b.title = title;
+    $('v-mc-count').textContent = list.length ? `(${list.length})` : t('dyn.mcCountEmpty');
+    const mk = (tipText, html, bg, mcObj, idx) => {
+      const b = document.createElement('button'); b.className = 'mc-ball'; b.dataset.tip = tipText;
       if (html) b.innerHTML = html; else b.style.background = bg;
       b.onclick = () => {
         grid.querySelectorAll('.mc-ball').forEach((x) => x.classList.remove('active'));
@@ -336,10 +683,10 @@ async function loadMatCapsOnce(force = false) {
       };
       grid.appendChild(b); return b;
     };
-    mk('默认灰泥 (内置)', '', 'radial-gradient(circle at 35% 30%, #e5e7eb, #6b7280 70%, #374151)', null, -1).classList.add('active');
+    mk(t('dyn.mcBuiltIn'), '', 'radial-gradient(circle at 35% 30%, #e5e7eb, #6b7280 70%, #374151)', null, -1).classList.add('active');
     let defIdx = -1;
     list.forEach((mc, i) => {
-      mk(`${mc.name}${mc.source === 'user' ? ' (AppData 最新版)' : ' (Blender 内置)'}`, `<img src="${mc.data_url}" alt="${mc.name}" />`, '', mc, i);
+      mk(`${mc.name}${mc.source === 'user' ? ' (AppData)' : ' (Blender)'}`, `<img src="${mc.data_url}" alt="${mc.name}" />`, '', mc, i);
       if (defIdx < 0 && /^z\s*-\s*matcap gray$/i.test(mc.name)) defIdx = i + 1;
     });
     if (defIdx < 0 && list.length) defIdx = 1;
@@ -355,15 +702,26 @@ async function openIn3DViewer(primaryPath, comparePath = null, replace = true) {
   const v = ensureViewer();
   $('v-info-pill').textContent = t('dyn.loadingModel', { name: primaryPath.split(/[\\/]/).pop() });
   try {
-    if (comparePath) await v.openComparePair(primaryPath, comparePath, st.blender.path);
-    else await v.addModel(primaryPath, st.blender.path, { replace, fit: replace || v.layers.length === 0 });
+    if (comparePath) {
+      applyCompareSplit(false, st.compareSplitX);
+      await v.openComparePair(primaryPath, comparePath, st.blender.path);
+    } else {
+      await v.addModel(primaryPath, st.blender.path, { replace, fit: replace || v.layers.length === 0 });
+    }
     if (v.layers.length >= 2) { $('v-layer-panel').classList.remove('hidden'); $('v-btn-layers').classList.add('active'); }
-  } catch (e) { $('v-info-pill').textContent = t('dyn.loadFail', { err: e }); log(`3D load failed: ${e}`, 'err'); }
+  } catch (e) {
+    $('v-info-pill').textContent = t('dyn.loadFail', { err: e });
+    showToast(t('dyn.loadFail', { err: e }), 'error');
+    log(`3D load failed: ${e}`, 'err');
+  }
 }
 
 async function doSaveSceneModels(selectedOnly = false) {
   const v = ensureViewer(), inputs = v.getLayerTransformInputs(selectedOnly);
-  if (!inputs.length) return ($('v-info-pill').textContent = t('dyn.noVisSave'));
+  if (!inputs.length) {
+    showToast(t('dyn.noVisSave'), 'warn');
+    return ($('v-info-pill').textContent = t('dyn.noVisSave'));
+  }
   const dir = viewerDir(), stem = viewerStem();
   const out = await save({
     title: t('v.saveScene'), defaultPath: dir ? `${dir}\\${stem}_edited.stl` : `${stem}_edited.stl`,
@@ -373,34 +731,59 @@ async function doSaveSceneModels(selectedOnly = false) {
   $('v-info-pill').textContent = t('dyn.savingScene');
   try {
     const r = await invoke('save_scene_models', { layers: inputs, outputPath: out, format: out.split('.').pop()?.toLowerCase() || 'stl' });
-    $('v-info-pill').textContent = t('dyn.savedScene', { faces: fmtN(r.triCount), bytes: fmtB(r.bytes), ms: r.elapsedMs });
+    const msg = t('dyn.savedScene', { faces: fmtN(r.triCount), bytes: fmtB(r.bytes), ms: r.elapsedMs });
+    $('v-info-pill').textContent = `✓ ${msg}`;
+    showToast(msg, 'success');
     log(`✓ Saved 3D model: ${out} (${fmtB(r.bytes)}, ${r.elapsedMs} ms)`, 'ok');
-  } catch (e) { $('v-info-pill').textContent = t('dyn.saveFail', { err: e }); }
+  } catch (e) {
+    $('v-info-pill').textContent = t('dyn.saveFail', { err: e });
+    showToast(t('dyn.saveFail', { err: e }), 'error');
+  }
 }
 
 async function doExportImages(kind) {
   hideViewerPops();
-  const v = ensureViewer(); if (!v.getVisibleLayers().length) return ($('v-info-pill').textContent = t('dyn.needVisExport'));
+  const v = ensureViewer();
+  if (!v.getVisibleLayers().length) {
+    showToast(t('dyn.needVisExport'), 'warn');
+    return ($('v-info-pill').textContent = t('dyn.needVisExport'));
+  }
   const dir = viewerDir(), stem = viewerStem(), drawGrid = $('v-exp-grid').checked;
   if (kind === 'single') {
     const out = await save({ title: t('v.expSingle'), defaultPath: dir ? `${dir}\\${stem}_shot.png` : `${stem}_shot.png`, filters: [{ name: 'PNG Image', extensions: ['png'] }] });
     if (!out) return;
     $('v-info-pill').textContent = t('dyn.exportingShot');
-    try { const r = await v.exportCurrentShot(out, 2); $('v-info-pill').textContent = t('dyn.exportedShot', { bytes: fmtB(r.bytes), ms: r.elapsedMs }); } catch (e) { $('v-info-pill').textContent = t('dyn.exportFail', { err: e }); }
+    try {
+      const r = await v.exportCurrentShot(out, 2);
+      const msg = t('dyn.exportedShot', { bytes: fmtB(r.bytes), ms: r.elapsedMs });
+      $('v-info-pill').textContent = `✓ ${msg}`;
+      showToast(msg, 'success');
+    } catch (e) {
+      $('v-info-pill').textContent = t('dyn.exportFail', { err: e });
+      showToast(t('dyn.exportFail', { err: e }), 'error');
+    }
     return;
   }
   const runTen = async (p50, sfx, fixed = null) => {
     const out = fixed || await save({ title: p50 ? t('v.exp10Persp') : t('v.exp10Ortho'), defaultPath: dir ? `${dir}\\${stem}_${sfx}.png` : `${stem}_${sfx}.png`, filters: [{ name: 'PNG Image', extensions: ['png'] }] });
     if (!out) return null;
-    const r = await v.exportTenViews(out, { perspective50mm: p50, saveTiles: true, drawGrid, onStep: (i, tot, n) => ($('v-info-pill').textContent = t('dyn.exportingTen', { mode: p50 ? t('dyn.mode50mm') : t('dyn.modeOrtho'), i, t: tot, name: n })) });
-    $('v-info-pill').textContent = t('dyn.exportedTen', { bytes: fmtB(r.bytes), ms: r.elapsedMs });
+    const r = await v.exportTenViews(out, {
+      perspective50mm: p50, saveTiles: true, drawGrid,
+      onStep: (i, tot, n) => ($('v-info-pill').textContent = t('dyn.exportingTen', { mode: p50 ? t('dyn.mode50mm') : t('dyn.modeOrtho'), i, t: tot, name: n })),
+    });
+    const msg = t('dyn.exportedTen', { bytes: fmtB(r.bytes), ms: r.elapsedMs });
+    $('v-info-pill').textContent = `✓ ${msg}`;
+    showToast(msg, 'success');
     return out;
   };
   try {
     if (kind === 'ortho') await runTen(false, '10views_ortho');
     else if (kind === '50mm') await runTen(true, '10views_50mm');
     else { const f = await runTen(false, '10views_ortho'); if (f) await runTen(true, '10views_50mm', f.replace(/\.png$/i, '_50mm.png').replace(/_10views_ortho_50mm\.png$/i, '_10views_50mm.png')); }
-  } catch (e) { $('v-info-pill').textContent = t('dyn.exportTenFail', { err: e }); }
+  } catch (e) {
+    $('v-info-pill').textContent = t('dyn.exportTenFail', { err: e });
+    showToast(t('dyn.exportTenFail', { err: e }), 'error');
+  }
 }
 
 // ===== Decimation Queue =====
@@ -426,7 +809,7 @@ function syncRow(it) {
   c[3].textContent = it.origFaces != null && it.finalFaces != null ? `${fmtN(it.origFaces)} → ${fmtN(it.finalFaces)}` : '-';
   c[4].textContent = it.actualRatio != null ? Number(it.actualRatio).toFixed(2) : '-';
   c[5].innerHTML = it.savedPercent != null ? `<span class="badge-saved ${it.savedPercent < 0 ? 'badge-warn' : ''}">${it.savedPercent >= 0 ? '' : '+'}${Math.abs(it.savedPercent).toFixed(1)}%</span>` : '-';
-  c[6].textContent = it.info || (it.status === 'pending' ? t('dyn.waiting') : ''); c[6].title = c[6].textContent;
+  c[6].textContent = it.info || (it.status === 'pending' ? t('dyn.waiting') : ''); c[6].dataset.tip = c[6].textContent;
   c[6].className = it.status === 'error' ? 'info-error' : '';
 }
 function selectRow(id) { const p = selItem(); st.selectedId = id; if (p && p.id !== id) syncRow(p); if (selItem()) syncRow(selItem()); updateToolbar(); updatePreview(); }
@@ -436,8 +819,9 @@ function renderTable() {
   syncQueueCount();
   for (const it of st.items) {
     const tr = document.createElement('tr');
-    tr.innerHTML = '<td><div class="name-cell"><span class="status-dot"></span><div class="file-name-wrap"><div class="file-name-head"><span class="file-name-main"></span></div><span class="file-name-dir"></span></div></div></td><td></td><td><button type="button" class="target-pill"></button></td><td></td><td></td><td></td><td></td>';
-    tr.children[0].title = it.isMerged ? `合并组 (${it.paths.length}):\n${it.paths.join('\n')}` : it.path;
+    tr.innerHTML = '<td><div class="name-cell"><span class="status-dot"></span><span class="thumb-anchor"></span><div class="file-name-wrap"><div class="file-name-head"><span class="file-name-main"></span></div><span class="file-name-dir"></span></div></div></td><td></td><td><button type="button" class="target-pill"></button></td><td></td><td></td><td></td><td></td>';
+    tr.querySelector('.thumb-anchor').replaceWith(createThumbSlot(it.path));
+    tr.children[0].dataset.tip = it.isMerged ? `合并组 (${it.paths.length}):\n${it.paths.join('\n')}` : it.path;
     tr.querySelector('.file-name-main').textContent = it.name;
     if (it.isMerged) { const b = document.createElement('span'); b.className = 'merge-badge'; b.textContent = t('dyn.mergeBadge', { n: it.paths.length }); tr.querySelector('.file-name-head').appendChild(b); }
     tr.querySelector('.file-name-dir').textContent = it.isMerged ? t('dyn.mergeDir', { n: it.paths.length, dir: it.dir }) : it.dir;
@@ -472,9 +856,18 @@ function setBlender(info) {
   st.blender = info;
   $('btn-blender-status').classList.toggle('ok', info.valid); $('btn-blender-status').classList.toggle('err', !info.valid);
   $('blender-pill-text').textContent = info.valid ? (info.version || t('top.blenderReady')) : t('top.blenderMissing');
-  $('btn-blender-status').title = info.valid ? info.path : (info.message || '');
+  $('btn-blender-status').dataset.tip = info.valid ? info.path : (info.message || t('top.blenderTitle'));
   updateToolbar(); updateRenderFooter(); syncFbxUI();
+  if (info.valid) {
+    // Retry any .blend thumbnails that were skipped before Blender was detected
+    for (const [k, v] of [...thumbCache.entries()]) {
+      if (v === 'err' && k.endsWith('.blend')) thumbCache.delete(k);
+    }
+    renderTable();
+    renderBlendList();
+  }
 }
+
 const collectCfg = () => ({
   blender_path: st.blender.path || st.cfg.blender_path || '', mode: $('sel-mode').value,
   target_value: Math.max(0.1, Number($('inp-target-value').value) || 50), target_unit: $('sel-target-unit').value,
@@ -485,9 +878,16 @@ const collectCfg = () => ({
   format: $('sel-format').value, suffix: $('inp-suffix').value, theme: st.cfg.theme || 'light',
   auto_run: $('chk-auto-run').checked, viewer_bg: st.cfg.viewer_bg || 'white',
   language: $('sel-language')?.value || st.cfg.language || 'zh-CN',
+  ui_mode: $('sel-ui-mode')?.value || st.cfg.ui_mode || 'compact',
   point_cloud_fx: $('chk-pc-fx') ? $('chk-pc-fx').checked : (st.cfg.point_cloud_fx !== false),
   point_cloud_style: $('sel-pc-style')?.value || st.cfg.point_cloud_style || 'adaptive',
   point_cloud_speed: $('sel-pc-speed')?.value || st.cfg.point_cloud_speed || 'standard',
+  point_cloud_orbit: $('chk-pc-orbit') ? $('chk-pc-orbit').checked : (st.cfg.point_cloud_orbit !== false),
+  camera_inertia: $('chk-cam-inertia') ? $('chk-cam-inertia').checked : (st.cfg.camera_inertia !== false),
+  zoom_to_mouse: $('chk-zoom-mouse') ? $('chk-zoom-mouse').checked : (st.cfg.zoom_to_mouse !== false),
+  auto_fade_toolbar: $('chk-auto-fade-tb') ? $('chk-auto-fade-tb').checked : (st.cfg.auto_fade_toolbar !== false),
+  show_floor_grid: !!st.cfg.show_floor_grid,
+  random_part_color: !!st.cfg.random_part_color,
   lan_worker_enabled: $('r-chk-lan-host').checked, lan_worker_pin: $('r-inp-host-pin').value.trim(),
   github_repo: ($('inp-github-repo')?.value ?? st.cfg.github_repo ?? '').trim(),
   hotkeys: { ...DEFAULT_HOTKEYS, ...(st.cfg.hotkeys || {}) },
@@ -510,17 +910,39 @@ const applyCfg = (c) => {
   $('r-chk-lan-host').checked = !!c.lan_worker_enabled; $('r-inp-host-pin').value = c.lan_worker_pin || '';
   if ($('inp-github-repo')) $('inp-github-repo').value = c.github_repo || '';
   if ($('sel-language')) $('sel-language').value = c.language === 'en' ? 'en' : 'zh-CN';
+  if ($('sel-ui-mode')) $('sel-ui-mode').value = c.ui_mode === 'advanced' ? 'advanced' : 'compact';
   if ($('chk-pc-fx')) $('chk-pc-fx').checked = c.point_cloud_fx !== false;
+  if ($('chk-pc-orbit')) $('chk-pc-orbit').checked = c.point_cloud_orbit !== false;
   if ($('sel-pc-style')) $('sel-pc-style').value = c.point_cloud_style === 'night' ? 'night' : 'adaptive';
   if ($('sel-pc-speed')) $('sel-pc-speed').value = ['fast', 'standard', 'cinematic'].includes(c.point_cloud_speed) ? c.point_cloud_speed : 'standard';
+  if ($('chk-cam-inertia')) $('chk-cam-inertia').checked = c.camera_inertia !== false;
+  if ($('chk-zoom-mouse')) $('chk-zoom-mouse').checked = c.zoom_to_mouse !== false;
+  if ($('chk-auto-fade-tb')) $('chk-auto-fade-tb').checked = c.auto_fade_toolbar !== false;
   syncPcFxSubState();
+
   st.cfg.github_repo = c.github_repo || '';
   st.cfg.language = c.language === 'en' ? 'en' : 'zh-CN';
+  st.cfg.ui_mode = c.ui_mode === 'advanced' ? 'advanced' : 'compact';
   st.cfg.point_cloud_fx = c.point_cloud_fx !== false;
+  st.cfg.point_cloud_orbit = c.point_cloud_orbit !== false;
   st.cfg.point_cloud_style = c.point_cloud_style === 'night' ? 'night' : 'adaptive';
   st.cfg.point_cloud_speed = ['fast', 'standard', 'cinematic'].includes(c.point_cloud_speed) ? c.point_cloud_speed : 'standard';
-  st.cfg.hotkeys = { ...DEFAULT_HOTKEYS, ...(c.hotkeys || {}) }; setTheme(c.theme || 'light'); setViewerBg(c.viewer_bg || 'white');
+  st.cfg.camera_inertia = c.camera_inertia !== false;
+  st.cfg.zoom_to_mouse = c.zoom_to_mouse !== false;
+  st.cfg.auto_fade_toolbar = c.auto_fade_toolbar !== false;
+  st.cfg.show_floor_grid = !!c.show_floor_grid;
+  st.cfg.random_part_color = !!c.random_part_color;
+  st.cfg.hotkeys = { ...DEFAULT_HOTKEYS, ...(c.hotkeys || {}) };
+
+  setTheme(c.theme || 'light');
+  setViewerBg(c.viewer_bg || 'white');
+  setUiMode(st.cfg.ui_mode);
+  $('v-btn-grid')?.classList.toggle('active', st.cfg.show_floor_grid);
+  if ($('v-chk-rand-color')) $('v-chk-rand-color').checked = st.cfg.random_part_color;
+  viewer?.setShowFloorGrid?.(st.cfg.show_floor_grid);
+  viewer?.setRandomPartColor?.(st.cfg.random_part_color);
   syncPointCloudOptionsToViewer();
+  syncInteractionOptionsToViewer();
   applyLanguage(st.cfg.language);
   syncHotkeyLabels(); syncUI(); updatePreview();
 };
@@ -541,10 +963,16 @@ function renderHotkeysEditor() {
 }
 async function openSettings() {
   st.prevSettingsLang = st.cfg.language || 'zh-CN';
+  st.prevSettingsUiMode = st.cfg.ui_mode || 'compact';
   $('sel-language').value = st.prevSettingsLang;
+  $('sel-ui-mode').value = st.prevSettingsUiMode;
   $('chk-pc-fx').checked = st.cfg.point_cloud_fx !== false;
+  $('chk-pc-orbit').checked = st.cfg.point_cloud_orbit !== false;
   $('sel-pc-style').value = st.cfg.point_cloud_style || 'adaptive';
   $('sel-pc-speed').value = st.cfg.point_cloud_speed || 'standard';
+  $('chk-cam-inertia').checked = st.cfg.camera_inertia !== false;
+  $('chk-zoom-mouse').checked = st.cfg.zoom_to_mouse !== false;
+  $('chk-auto-fade-tb').checked = st.cfg.auto_fade_toolbar !== false;
   syncPcFxSubState();
   $('inp-blender-path').value = st.blender.path || st.cfg.blender_path || ''; $('inp-min-ratio').value = st.cfg.min_ratio ?? 0.005;
   $('inp-github-repo').value = st.cfg.github_repo || '';
@@ -556,9 +984,10 @@ async function openSettings() {
   $('mcp-snippet-box').textContent = await invoke('get_mcp_config_snippet').catch(() => '');
   st.draftHotkeys = { ...DEFAULT_HOTKEYS, ...(st.cfg.hotkeys || {}) }; st.recordingHk = null; renderHotkeysEditor();
   $('modal-settings').classList.remove('hidden');
+  requestAnimationFrame(() => updateLiquidSegments($('modal-settings')));
 }
 
-// ===== Online Auto-Updater (GitHub Releases) =====
+// ===== Online Auto-Updater (GitHub Releases + Safe Markdown) =====
 const formatVerTag = (v) => {
   const s = String(v || '').trim();
   if (!s) return '';
@@ -571,7 +1000,10 @@ function openUpdateModal(info = st.updateInfo) {
   $('upd-new-ver').textContent = formatVerTag(info.latest_version);
   $('upd-asset-size').textContent = info.asset_size > 0 ? t('dyn.updateAssetSize', { size: fmtB(info.asset_size) }) : '';
   $('upd-release-title').textContent = info.release_name || `MeshMate ${formatVerTag(info.latest_version)}`;
-  $('upd-release-notes').textContent = (info.release_notes || '').trim() || t('dyn.updateNoNotes');
+  const rawNotes = (info.release_notes || '').trim();
+  $('upd-release-notes').innerHTML = rawNotes
+    ? renderSafeMarkdown(rawNotes)
+    : `<p>${t('dyn.updateNoNotes')}</p>`;
   const hasAsset = Boolean(info.download_url);
   $('upd-status-msg').textContent = hasAsset
     ? t('dyn.updateHasAsset', { repo: info.repo || st.cfg.github_repo || 'GitHub Releases' })
@@ -640,6 +1072,7 @@ async function installAppUpdate() {
     $('upd-status-msg').textContent = `✗ ${e}`;
   }
 }
+
 function openCustomSizeModal(it) {
   st.editingTargetId = it.id; $('custom-size-title').textContent = `模型：${it.name}${it.isMerged ? `（合并 ${it.paths.length} 个）` : ''}`;
   $('inp-custom-value').value = it.customTarget ? it.customTarget.value : (Number($('inp-target-value').value) || 50);
@@ -722,7 +1155,7 @@ function onDecimateEvent({ kind, item_id: id, payload: p }) {
   else if (kind === 'batch-complete') {
     st.running = false; st.batchIds.clear(); bar(100); setTimeout(() => { if (!st.running) $('batch-progress-wrap').classList.add('hidden'); }, 1200);
     updateToolbar(); st.lastOut = p.last_output_path || '';
-    $('summary-heading').textContent = p.cancelled ? '任务已停止' : p.total_errors > 0 ? `精简完成（${p.total_errors} 项失败）` : '精简完成！';
+    $('summary-heading').textContent = p.cancelled ? t('dyn.sumStopped') : p.total_errors > 0 ? t('dyn.sumErr', { n: p.total_errors }) : t('dyn.sumDone');
     $('sum-count').textContent = `${p.total_done + p.total_errors}`; $('sum-in').textContent = fmtB(p.total_input_bytes);
     $('sum-out').textContent = fmtB(p.total_output_bytes); $('sum-saved').textContent = `${fmtB(p.saved_bytes)} (${p.saved_percent}%)`;
     $('btn-summary-open').classList.toggle('hidden', !st.lastOut); $('modal-summary').classList.remove('hidden');
@@ -734,7 +1167,6 @@ async function refreshLanPeers() {
   try {
     st.lanSelf = await invoke('get_lan_status');
     st.lanPeers = await invoke('list_lan_peers');
-    // Prune offline selected peers cleanly (keep 'local' fallback if nothing left)
     const aliveIds = new Set(['local', ...st.lanPeers.map((p) => p.node_id)]);
     for (const id of [...st.selectedNodes]) if (!aliveIds.has(id)) st.selectedNodes.delete(id);
     if (!st.selectedNodes.size) st.selectedNodes.add('local');
@@ -746,8 +1178,8 @@ let lanScanning = false;
 async function scanLanPeersSilent(showLog = false) {
   if (lanScanning) return;
   lanScanning = true;
-  const btn = $('r-btn-scan-lan');
-  if (btn) btn.textContent = t('dyn.scanning');
+  const lbl = $('r-btn-scan-lan')?.querySelector('.btn-lbl');
+  if (lbl) lbl.textContent = t('dyn.scanning');
   try {
     st.lanPeers = await invoke('scan_lan_peers');
     renderLanBar();
@@ -756,7 +1188,7 @@ async function scanLanPeersSilent(showLog = false) {
     if (showLog) rLog(`扫描局域网失败: ${e}`, 'err');
   } finally {
     lanScanning = false;
-    $('r-btn-scan-lan').textContent = t('r.scanLan');
+    if (lbl) lbl.textContent = t('r.scanLan');
   }
 }
 function updateLanHostInfo() {
@@ -776,7 +1208,7 @@ function renderLanBar() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `lan-chip${active ? ' active' : ''}${n.busy ? ' busy' : ''}`;
-    btn.title = n.node_id === 'local' ? t('dyn.localHost') : `${n.ip}:${n.tcp_port} · ${n.blender_version || 'Blender'}`;
+    btn.dataset.tip = n.node_id === 'local' ? t('dyn.localHost') : `${n.ip}:${n.tcp_port} · ${n.blender_version || 'Blender'}`;
     btn.innerHTML = `<span class="lan-dot"></span><span>${n.hostname}${n.gpu_name ? ` · ${n.gpu_name}` : ''}${n.busy ? ' (busy)' : ''}${n.has_pin ? ' 🔒' : ''}</span>`;
     btn.onclick = () => {
       if (st.renderRunning) return;
@@ -830,9 +1262,10 @@ function renderBlendList() {
     const card = document.createElement('div'); card.className = `r-card ${it.status}`;
     const eng = it.engine === 'CYCLES' ? 'Cycles' : (it.engine?.includes('EEVEE') ? 'EEVEE' : (it.engine || 'Blender'));
     const fCnt = Math.max(1, (it.frameEnd ?? (it.frameStart + 9)) - it.frameStart + 1);
-    card.innerHTML = `<div class="r-card-top"><div class="r-card-title"><span class="r-card-name" title="${it.path}">${it.name}</span>${it.isTemplateModel ? `<span class="merge-badge">${t('dyn.rTemplateBadge')}</span>` : ''}</div>
+    card.innerHTML = `<div class="r-card-top"><div class="r-card-title"><span class="thumb-anchor"></span><span class="r-card-name" data-tip="${it.path}">${it.name}</span>${it.isTemplateModel ? `<span class="merge-badge">${t('dyn.rTemplateBadge')}</span>` : ''}</div>
       <div class="r-card-meta"><span class="r-badge">${eng}</span><span class="r-badge">${it.resX}×${it.resY} → ${it.smartResX || it.resX}×${it.smartResY || it.resY}</span>${it.samples ? `<span class="r-badge">${it.samples} spp</span>` : ''}${it.maxBounces > 12 ? `<span class="r-badge">B:${it.maxBounces}</span>` : ''}<button class="vl-mini-btn r-send-dec">${t('dyn.rSendDec')}</button><button class="r-rm-btn" ${st.renderRunning ? 'disabled' : ''}>×</button></div></div>
       <div class="r-card-dir">${it.dir}</div>`;
+    card.querySelector('.thumb-anchor').replaceWith(createThumbSlot(it.path));
     card.querySelector('.r-rm-btn').onclick = () => { if (!st.renderRunning) { st.renderItems = st.renderItems.filter((x) => x.id !== it.id); renderBlendList(); } };
     card.querySelector('.r-send-dec').onclick = async () => { switchPage('decimate'); await addPaths([it.path]); };
 
@@ -936,7 +1369,8 @@ function ensureGrayOffscreenViewer() {
   const hud = document.createElement('div');
   document.body.appendChild(c);
   grayOffscreenViewer = new Viewer3D(c, hud, {});
-  grayOffscreenViewer.setPointCloudOptions({ enabled: false });
+  grayOffscreenViewer.setPointCloudOptions?.({ enabled: false });
+  grayOffscreenViewer.setShowAxisOrb?.(false);
   return grayOffscreenViewer;
 }
 
@@ -986,9 +1420,9 @@ async function runGrayViewerRender(jobs) {
         const r = await gv.exportTenViews(paths.sheetPath, {
           perspective50mm: pass.p50, saveTiles: true, drawGrid,
           tilesDirOverride: paths.tilesDir, numericTileNames: true,
-          onStep: (i, t, n) => {
-            job.progress = Math.min(95, 18 + ((pi + i / t) / passes.length) * 78);
-            job.progressText = `WebGL2 ${label} [${i}/${t}] ${n}...`;
+          onStep: (i, tot, n) => {
+            job.progress = Math.min(95, 18 + ((pi + i / tot) / passes.length) * 78);
+            job.progressText = `WebGL2 ${label} [${i}/${tot}] ${n}...`;
             $('r-log-status').textContent = `[${job.name}] ${job.progressText}`;
             renderBlendList();
           },
@@ -1099,7 +1533,7 @@ function onBlendRenderEvent({ kind, item_id: id, payload: p }) {
 function syncFbxUI() {
   const f = st.fbx;
   $('fbx-src-name').textContent = f.sourcePath ? f.sourcePath.split(/[\\/]/).pop() : t('dyn.fbxUnselected');
-  $('fbx-src-name').title = f.sourcePath || '';
+  $('fbx-src-name').dataset.tip = f.sourcePath || '';
   if (!f.sourcePath) {
     $('fbx-footer-status').textContent = t('dyn.fbxNoFile');
     if (!f.preview && !f.busy) $('fbx-mat-list').innerHTML = `<div class="helper-note">${t('dyn.fbxDefaultHint')}</div>`;
@@ -1153,7 +1587,7 @@ async function runFbxPreview() {
         ml.appendChild(c);
       }
     }
-    $('fbx-footer-status').textContent = `✓ 预览已就绪（${r.mesh_count} 网格 · 应用 ${r.applied_modifiers} 修改器），确认无误后点击「2. 确认导出 FBX 套件」`;
+    $('fbx-footer-status').textContent = t('dyn.fbxPreviewReady', { meshes: r.mesh_count, mods: r.applied_modifiers });
   } catch (e) {
     $('fbx-footer-status').textContent = `✗ 预览失败：${e}`;
   } finally {
@@ -1166,8 +1600,8 @@ async function runFbxConfirmExport() {
   const f = st.fbx;
   if (!f.preview?.staged_blend || f.busy) return;
   f.busy = true;
-  $('fbx-loading-txt').textContent = '正在导出内嵌贴图 FBX、打包内嵌 BLEND 与 textures/ 贴图集...';
-  $('fbx-footer-status').textContent = '正在打包导出 FBX 套件...';
+  $('fbx-loading-txt').textContent = t('dyn.fbxLoadingExp');
+  $('fbx-footer-status').textContent = t('dyn.fbxLoadingExp');
   syncFbxUI();
   try {
     const outDir = $('fbx-inp-out-dir').value.trim() || f.outDir || f.preview.default_output_dir;
@@ -1177,13 +1611,174 @@ async function runFbxConfirmExport() {
     });
     f.exportRes = r;
     $('fbx-res-meta').innerHTML = `目录：${r.bundle_dir}<br/>FBX：${fmtB(r.fbx_bytes)}（已内嵌贴图）<br/>BLEND：${fmtB(r.blend_bytes)}（已打包贴图）<br/>textures/：${r.texture_files?.length || 0} 张贴图`;
-    $('fbx-footer-status').textContent = `✓ 已导出 FBX 套件至 ${r.bundle_dir}`;
+    $('fbx-footer-status').textContent = t('dyn.fbxExportDone', { dir: r.bundle_dir });
+    showToast(t('fbx.resOk'), 'success');
   } catch (e) {
     $('fbx-footer-status').textContent = `✗ 导出失败：${e}`;
   } finally {
     f.busy = false;
     syncFbxUI();
   }
+}
+
+// ===== Shared Scene Actions (Used by Shortcuts, Buttons & Command Palette) =====
+function actionSelectAll() {
+  const v = ensureViewer();
+  const n = v.selectAllLayers?.() ?? (v.getVisibleLayers?.().length || 0);
+  if (n > 0) showToast(t('toast.selectedAll', { n }), 'info');
+}
+
+function actionDeselectAll() {
+  const v = ensureViewer();
+  v.deselectAllLayers?.();
+  showToast(t('toast.deselectedAll'), 'info');
+}
+
+function actionDeleteSelected() {
+  const v = ensureViewer();
+  const n = v.deleteSelectedLayers?.() || 0;
+  if (n > 0) showToast(t('toast.deletedLayers', { n }), 'info');
+}
+
+function actionFocusSelected() {
+  ensureViewer().focusSelected?.();
+}
+
+function actionHideSelected() {
+  const v = ensureViewer();
+  const n = v.hideSelected?.() ?? 0;
+  if (n > 0) showToast(t('toast.hiddenLayers'), 'info');
+}
+
+function actionUnhideAll() {
+  const v = ensureViewer();
+  const n = v.unhideAll?.() ?? 0;
+  if (n > 0) showToast(t('toast.unhiddenAll'), 'info');
+}
+
+function actionToggleIsolate() {
+  const v = ensureViewer();
+  if (!v.layers?.length) return;
+  const iso = v.toggleIsolateSelected?.();
+  if (typeof iso === 'boolean') {
+    showToast(t(iso ? 'toast.isolated' : 'toast.unisolated'), 'info');
+  }
+}
+
+function actionAutoArrange() {
+  const v = ensureViewer();
+  const n = v.autoArrangeLayers?.() || 0;
+  if (n > 0) showToast(t('toast.arranged', { n }), 'success');
+}
+
+function actionToggleTurntable() {
+  const v = ensureViewer();
+  const on = v.toggleTurntable?.();
+  const active = typeof on === 'boolean' ? on : !!v.turntableActive;
+  $('v-btn-turntable')?.classList.toggle('active', active);
+  showToast(t(active ? 'toast.turntableOn' : 'toast.turntableOff'), 'info');
+}
+
+function actionToggleGrid() {
+  st.cfg.show_floor_grid = !st.cfg.show_floor_grid;
+  $('v-btn-grid')?.classList.toggle('active', st.cfg.show_floor_grid);
+  ensureViewer().setShowFloorGrid?.(st.cfg.show_floor_grid);
+  scheduleSave();
+  showToast(t(st.cfg.show_floor_grid ? 'toast.gridOn' : 'toast.gridOff'), 'info');
+}
+
+function actionToggleClip() {
+  st.clip.enabled = !st.clip.enabled;
+  applyClipState({ notify: true });
+}
+
+function actionToggleRandColor(forced = null) {
+  const next = typeof forced === 'boolean' ? forced : !st.cfg.random_part_color;
+  st.cfg.random_part_color = next;
+  if ($('v-chk-rand-color')) $('v-chk-rand-color').checked = next;
+  ensureViewer().setRandomPartColor?.(next);
+  scheduleSave();
+  showToast(t(next ? 'toast.randColorOn' : 'toast.randColorOff'), 'info');
+}
+
+// ===== Command Palette Registry (Ctrl+K) =====
+const CMD_IC = {
+  cube: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round"><polygon points="10 2.6 16.8 6.4 16.8 13.6 10 17.4 3.2 13.6 3.2 6.4"/><path d="M10 10l6.8-3.6M10 10v7.4M10 10L3.2 6.4"/></svg>',
+  eye: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><path d="M2.6 10s2.8-4.8 7.4-4.8 7.4 4.8 7.4 4.8-2.8 4.8-7.4 4.8S2.6 10 2.6 10z"/><circle cx="10" cy="10" r="2.2"/></svg>',
+  grid: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 15.6L6.6 5.2h6.8l3.4 10.4H3.2z"/><path d="M10 5.2v10.4M4.8 10.6h10.4"/></svg>',
+  clip: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><path d="M3 10h14" stroke-dasharray="2.4 2"/><path d="M5.5 7.2L10 3.6l4.5 3.6"/></svg>',
+  spin: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><ellipse cx="10" cy="11.4" rx="6.8" ry="3.4"/><path d="M13.6 6.2a4.6 4.6 0 0 0-7.2 0"/></svg>',
+  cam: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5.5" width="14" height="10.5" rx="2.2"/><circle cx="10" cy="10.8" r="2.4"/></svg>',
+  spark: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="6.8"/><path d="M10 3.2v13.6"/></svg>',
+  layers: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><polygon points="10 3.2 17 6.8 10 10.4 3 6.8"/><path d="M3 10.4l7 3.6 7-3.6"/></svg>',
+};
+
+function getCommandList() {
+  const onOff = (b) => (b ? t('cmd.stateOn') : t('cmd.stateOff'));
+  const toViewer = (fn) => () => { if (st.page !== 'viewer') switchPage('viewer'); fn(); };
+  return [
+    // Navigation
+    { label: t('cmd.switchViewer'), category: t('cmd.catNav'), keywords: 'viewer 3d 查看', icon: CMD_IC.cube, run: () => switchPage('viewer') },
+    { label: t('cmd.switchDecimate'), category: t('cmd.catNav'), keywords: 'decimate compress 精简 减面', icon: CMD_IC.cube, run: () => switchPage('decimate') },
+    { label: t('cmd.switchRender'), category: t('cmd.catNav'), keywords: 'render studio blender 渲染 十视图', icon: CMD_IC.cam, run: () => switchPage('render') },
+    { label: t('cmd.switchFbx'), category: t('cmd.catNav'), keywords: 'fbx export migrate 转换 导出', icon: CMD_IC.cube, run: () => switchPage('fbx') },
+
+    // Export & Capture
+    { label: t('cmd.copyShot'), category: t('cmd.catExport'), keywords: 'screenshot clipboard copy png 截图 剪贴板', icon: CMD_IC.cam, hk: 'copy_screenshot', run: toViewer(doCopyClipboardShot) },
+    { label: t('cmd.exp10Ortho'), category: t('cmd.catExport'), keywords: '10 view ortho export 十视图 正交', icon: CMD_IC.cam, run: toViewer(() => doExportImages('ortho')) },
+    { label: t('cmd.exp10Persp'), category: t('cmd.catExport'), keywords: '10 view 50mm persp export 十视图 透视', icon: CMD_IC.cam, run: toViewer(() => doExportImages('50mm')) },
+
+    // Display & Shading
+    { label: t('v.toggleOrtho'), category: t('cmd.catView'), keywords: 'ortho perspective 正交 透视', icon: CMD_IC.eye, hk: 'toggle_ortho', run: toViewer(() => ensureViewer().toggleOrtho()) },
+    { label: t('v.dispMatcap'), category: t('cmd.catDisplay'), keywords: 'matcap clay solid 快照 灰模', icon: CMD_IC.spark, run: toViewer(() => document.querySelector('#v-pop-disp [data-disp="matcap"]')?.click()) },
+    { label: t('v.dispMatcapWire'), category: t('cmd.catDisplay'), keywords: 'wireframe shaded 线框 渲染', icon: CMD_IC.spark, run: toViewer(() => document.querySelector('#v-pop-disp [data-disp="matcap_wire"]')?.click()) },
+    { label: t('v.dispWire'), category: t('cmd.catDisplay'), keywords: 'wireframe 纯线框', icon: CMD_IC.spark, run: toViewer(() => document.querySelector('#v-pop-disp [data-disp="wire"]')?.click()) },
+    { label: t('cmd.toggleRandColor'), category: t('cmd.catDisplay'), keywords: 'random part color morandi 随机 分色 莫兰迪', icon: CMD_IC.spark, state: onOff(st.cfg.random_part_color), run: toViewer(() => actionToggleRandColor()) },
+    { label: t('cmd.toggleGrid'), category: t('cmd.catDisplay'), keywords: 'floor grid axis 地面 网格 坐标轴', icon: CMD_IC.grid, state: onOff(st.cfg.show_floor_grid), run: toViewer(actionToggleGrid) },
+    { label: t('cmd.toggleClip'), category: t('cmd.catDisplay'), keywords: 'clip section cut slice 剖切 截面', icon: CMD_IC.clip, state: onOff(st.clip.enabled), run: toViewer(actionToggleClip) },
+    { label: t('cmd.toggleTurntable'), category: t('cmd.catView'), keywords: 'turntable spin 360 rotate 转台 旋转', icon: CMD_IC.spin, hk: 'toggle_turntable', state: onOff(viewer?.turntableActive), run: toViewer(actionToggleTurntable) },
+
+    // Scene & Selection
+    { label: t('cmd.autoArrange'), category: t('cmd.catScene'), keywords: 'arrange grid layout 平铺 排列 贴地', icon: CMD_IC.grid, run: toViewer(actionAutoArrange) },
+    { label: t('cmd.focusSelected'), category: t('cmd.catScene'), keywords: 'focus frame zoom 聚焦 居中', icon: CMD_IC.eye, hk: 'focus_selected', run: toViewer(actionFocusSelected) },
+    { label: t('cmd.isolateSelected'), category: t('cmd.catScene'), keywords: 'isolate solo 独显 局部', icon: CMD_IC.layers, hk: 'isolate_selected', run: toViewer(actionToggleIsolate) },
+    { label: t('cmd.selectAll'), category: t('cmd.catScene'), keywords: 'select all 全选', icon: CMD_IC.layers, hk: 'select_all', run: toViewer(actionSelectAll) },
+    { label: t('cmd.deselectAll'), category: t('cmd.catScene'), keywords: 'deselect clear 取消选中', icon: CMD_IC.layers, hk: 'deselect_all', run: toViewer(actionDeselectAll) },
+    { label: t('cmd.hideSelected'), category: t('cmd.catScene'), keywords: 'hide 隐藏', icon: CMD_IC.layers, hk: 'hide_selected', run: toViewer(actionHideSelected) },
+    { label: t('cmd.unhideAll'), category: t('cmd.catScene'), keywords: 'unhide show all 显示全部', icon: CMD_IC.layers, hk: 'unhide_all', run: toViewer(actionUnhideAll) },
+    { label: t('cmd.deleteSelected'), category: t('cmd.catScene'), keywords: 'delete remove 删除', icon: CMD_IC.layers, kbd: 'Del', run: toViewer(actionDeleteSelected) },
+
+    // Views & ISO
+    { label: t('v.viewFront'), category: t('cmd.catView'), keywords: 'front view 正视图', icon: CMD_IC.eye, hk: 'view_front', run: toViewer(() => ensureViewer().setStandardView('front')) },
+    { label: t('v.viewBack'), category: t('cmd.catView'), keywords: 'back view 后视图', icon: CMD_IC.eye, hk: 'view_back', run: toViewer(() => ensureViewer().setStandardView('back')) },
+    { label: t('v.viewRight'), category: t('cmd.catView'), keywords: 'right view 右视图', icon: CMD_IC.eye, hk: 'view_right', run: toViewer(() => ensureViewer().setStandardView('right')) },
+    { label: t('v.viewLeft'), category: t('cmd.catView'), keywords: 'left view 左视图', icon: CMD_IC.eye, hk: 'view_left', run: toViewer(() => ensureViewer().setStandardView('left')) },
+    { label: t('v.viewTop'), category: t('cmd.catView'), keywords: 'top view 顶视图', icon: CMD_IC.eye, hk: 'view_top', run: toViewer(() => ensureViewer().setStandardView('top')) },
+    { label: t('v.viewBottom'), category: t('cmd.catView'), keywords: 'bottom view 底视图', icon: CMD_IC.eye, hk: 'view_bottom', run: toViewer(() => ensureViewer().setStandardView('bottom')) },
+    { label: t('v.viewHome'), category: t('cmd.catView'), keywords: 'home iso reset view 重置视图', icon: CMD_IC.eye, hk: 'view_home', run: toViewer(() => ensureViewer().setStandardView('home')) },
+    { label: t('v.isoTfl'), category: t('cmd.catView'), keywords: 'iso top front left 顶前左', icon: CMD_IC.eye, run: toViewer(() => ensureViewer().setStandardView('iso_tfl')) },
+    { label: t('v.isoTfr'), category: t('cmd.catView'), keywords: 'iso top front right 顶前右', icon: CMD_IC.eye, run: toViewer(() => ensureViewer().setStandardView('iso_tfr')) },
+    { label: t('v.isoTbl'), category: t('cmd.catView'), keywords: 'iso top back left 顶后左', icon: CMD_IC.eye, run: toViewer(() => ensureViewer().setStandardView('iso_tbl')) },
+    { label: t('v.isoTbr'), category: t('cmd.catView'), keywords: 'iso top back right 顶后右', icon: CMD_IC.eye, run: toViewer(() => ensureViewer().setStandardView('iso_tbr')) },
+
+    // Appearance & App Mode
+    {
+      label: t('cmd.toggleUiMode'), category: t('cmd.catApp'), keywords: 'compact advanced mode 精简 高级 图标', icon: CMD_IC.spark,
+      state: st.cfg.ui_mode === 'advanced' ? t('cmd.modeAdvanced') : t('cmd.modeCompact'),
+      run: () => { setUiMode(st.cfg.ui_mode === 'compact' ? 'advanced' : 'compact', { toast: true }); scheduleSave(); },
+    },
+    {
+      label: t('cmd.toggleTheme'), category: t('cmd.catApp'), keywords: 'dark light theme background 深色 浅色 主题 背景', icon: CMD_IC.spark,
+      state: st.cfg.theme === 'dark' ? 'Dark' : 'Light',
+      run: toggleThemeWithBgSync,
+    },
+    {
+      label: t('cmd.toggleLang'), category: t('cmd.catApp'), keywords: 'language english chinese 语言 中文 英文', icon: CMD_IC.spark,
+      state: st.cfg.language === 'en' ? 'EN' : '中文',
+      run: () => { applyLanguage(st.cfg.language === 'en' ? 'zh-CN' : 'en'); scheduleSave(); },
+    },
+    { label: t('cmd.openSettings'), category: t('cmd.catApp'), keywords: 'settings preferences hotkeys 设置 快捷键', icon: CMD_IC.spark, run: openSettings },
+  ];
 }
 
 function initResizableLayerPanel() {
@@ -1212,28 +1807,61 @@ function initResizableLayerPanel() {
   });
 }
 
+// ===== Zero-Freeze Native Win32 Frameless Titlebar Drag =====
+function initFramelessTitlebarDrag(win) {
+  const appBar = document.querySelector('.app-bar');
+  if (!appBar) return;
+  const isInteractive = (el) => Boolean(el?.closest?.('button, input, select, a, .m3-seg, .win-controls, .m3-pill-status, .m3-update-pill'));
+
+  appBar.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || isInteractive(e.target)) return;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+    };
+    const onMove = (mv) => {
+      if (Math.hypot(mv.clientX - startX, mv.clientY - startY) < 3) return;
+      cleanup();
+      viewer?.cancelDrag?.();
+      invoke('native_start_drag').catch(() => win.startDragging().catch(() => {}));
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
+  });
+
+  appBar.addEventListener('dblclick', (e) => {
+    if (isInteractive(e.target)) return;
+    e.preventDefault();
+    win.toggleMaximize().catch(() => {});
+  });
+}
+
 // ===== Unified Event Binding =====
 function bindAllEvents() {
   const win = getCurrentWindow();
-  // Rock-solid frameless titlebar drag & double-click maximize (eliminates Windows WebView2 drag-region freeze!)
-  document.querySelector('.app-bar').addEventListener('mousedown', (e) => {
-    if (e.button !== 0) return;
-    if (e.target.closest('button, input, select, a, .m3-seg, .win-controls, .m3-pill-status, .m3-update-pill')) return;
-    e.preventDefault();
-    viewer?.cancelDrag?.();
-    if (e.detail === 2) win.toggleMaximize().catch(() => {});
-    else if (e.detail === 1) win.startDragging().catch(() => {});
-  });
+  initFramelessTitlebarDrag(win);
+
   $('win-pin').onclick = async () => { st.pinned = !st.pinned; await win.setAlwaysOnTop(st.pinned).catch(() => {}); $('win-pin').classList.toggle('active', st.pinned); };
   $('win-min').onclick = () => win.minimize().catch(() => {});
   $('win-max').onclick = () => win.toggleMaximize().catch(() => {});
   $('win-close').onclick = () => win.close().catch(() => {});
   ['viewer', 'decimate', 'render', 'fbx'].forEach((p) => ($(`nav-${p}`).onclick = () => switchPage(p)));
-  $('btn-theme').onclick = () => { setTheme(st.cfg.theme === 'dark' ? 'light' : 'dark'); scheduleSave(); };
+  $('btn-theme').onclick = toggleThemeWithBgSync;
+  $('btn-cmd-palette').onclick = () => cmdPalette?.toggle();
   $('chk-auto-run').onchange = scheduleSave;
 
   // Viewer toolbar & panels
-  const togglePop = (id) => (e) => { e.stopPropagation(); const h = $(id).classList.contains('hidden'); hideViewerPops(); if (h) $(id).classList.remove('hidden'); };
+  const togglePop = (id) => (e) => {
+    e.stopPropagation();
+    cancelAutoFade();
+    const h = $(id).classList.contains('hidden');
+    hideViewerPops();
+    if (h) $(id).classList.remove('hidden');
+  };
   [['v-btn-open-menu', 'v-pop-open'], ['v-btn-view', 'v-pop-view'], ['v-btn-bg', 'v-pop-bg'], ['v-btn-export-img', 'v-pop-export'], ['v-btn-save-menu', 'v-pop-save']].forEach(([b, p]) => ($(b).onclick = togglePop(p)));
   $('v-btn-disp').onclick = (e) => { togglePop('v-pop-disp')(e); loadMatCapsOnce(); };
   $('v-act-open-replace').onclick = async () => { hideViewerPops(); const s = await open({ title: '打开 3D / CAD 模型', filters: [{ name: '3D / CAD', extensions: VIEWER_EXTS }] }); if (s) openIn3DViewer(s, null, true); };
@@ -1247,7 +1875,7 @@ function bindAllEvents() {
     switchPage('decimate'); await addPaths([qp]);
   };
   $('v-act-send-render').onclick = async () => {
-    hideViewerPops(); const l = viewer?.getSelectedLayer(); if (!l) return ($('v-info-pill').textContent = '请先加载模型再发送到渲染页');
+    hideViewerPops(); const l = viewer?.getSelectedLayer(); if (!l) { showToast(t('dyn.needModelForRender'), 'warn'); return ($('v-info-pill').textContent = t('dyn.needModelForRender')); }
     const ext = (l.path || '').split('.').pop()?.toLowerCase() || '';
     const rp = (!l.path || ['stp', 'step', 'igs', 'iges', 'brep'].includes(ext)) ? await invoke('export_viewer_mesh_to_temp_stl', { assetId: l.assetId }) : l.path;
     switchPage('render'); await addBlendRenderPaths([rp]);
@@ -1261,6 +1889,7 @@ function bindAllEvents() {
   $('vl-n-toggle').onclick = toggleNP;
   document.querySelectorAll('.v-tool-btn[data-tool]').forEach((b) => (b.onclick = () => ensureViewer().setActiveTool(b.dataset.tool)));
   $('v-btn-reset-xform').onclick = () => ensureViewer().resetTransform('all');
+  $('vl-btn-arrange').onclick = actionAutoArrange;
   $('vl-btn-group').onclick = () => {
     const ids = getGroupableLayerIds();
     if (ids.length < 2) return;
@@ -1280,13 +1909,38 @@ function bindAllEvents() {
   [['vl-btn-reset-all', 'all'], ['vl-reset-scale', 'scale'], ['vl-reset-pos', 'pos'], ['vl-reset-rot', 'rot']].forEach(([id, m]) => ($(id).onclick = () => ensureViewer().resetTransform(m)));
   $('vl-drop-ground').onclick = () => ensureViewer().dropToGround();
   initResizableLayerPanel();
+
+  // New v5.3.0 Viewer Controls
+  $('v-btn-copy-shot').onclick = doCopyClipboardShot;
+  $('v-btn-grid').onclick = actionToggleGrid;
+  $('v-btn-turntable').onclick = actionToggleTurntable;
+  $('v-btn-clip').onclick = actionToggleClip;
+  $('v-clip-bar').querySelectorAll('.v-clip-axis').forEach((b) => {
+    b.onclick = () => { st.clip.axis = b.dataset.clipAxis; applyClipState(); };
+  });
+  $('v-clip-slider').oninput = () => {
+    st.clip.ratio = Number($('v-clip-slider').value) / 1000;
+    applyClipState();
+  };
+  $('v-clip-flip').onclick = () => { st.clip.flip = !st.clip.flip; applyClipState(); };
+  $('v-clip-close').onclick = () => { st.clip.enabled = false; applyClipState({ notify: true }); };
+  $('v-chk-rand-color').onchange = () => actionToggleRandColor($('v-chk-rand-color').checked);
+
+  $('v-slot-orig').onclick = () => { applyCompareSplit(false, st.compareSplitX); viewer?.switchCompare('orig'); };
+  $('v-slot-dec').onclick = () => { applyCompareSplit(false, st.compareSplitX); viewer?.switchCompare('dec'); };
+  $('v-slot-split').onclick = () => applyCompareSplit(!st.compareSplit, st.compareSplitX);
+  initSplitLineDrag();
+  initAutoFadeToolbar();
+
   $('v-pop-view').querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => { ensureViewer().setStandardView(b.dataset.view); hideViewerPops(); }));
   $('v-btn-ortho').onclick = () => { ensureViewer().toggleOrtho(); hideViewerPops(); };
   $('v-pop-disp').querySelectorAll('[data-disp]').forEach((b) => (b.onclick = () => {
     const v = ensureViewer(); v.moldActive = false; $('v-btn-mold').classList.remove('active'); $('v-mold-bar').classList.add('hidden');
+    applyClipState();
     v.displayMode = b.dataset.disp; v.dirty = true;
     $('v-pop-disp').querySelectorAll('[data-disp]').forEach((x) => x.classList.toggle('active', x === b));
-    $('v-btn-disp').textContent = b.dataset.disp === 'matcap' ? t('v.dispMenu') : `${b.textContent} ▾`;
+    const lbl = $('v-btn-disp')?.querySelector('.btn-lbl');
+    if (lbl) lbl.textContent = b.dataset.disp === 'matcap' ? t('v.dispMenu') : b.textContent;
   }));
   $('v-pop-bg').querySelectorAll('[data-bg]').forEach((b) => (b.onclick = () => { setViewerBg(b.dataset.bg); scheduleSave(); hideViewerPops(); }));
   $('v-btn-bbox').onclick = () => { const v = ensureViewer(); v.showBbox = !v.showBbox; v.dirty = true; $('v-btn-bbox').classList.toggle('active', v.showBbox); $('v-sel-unit').classList.toggle('hidden', !v.showBbox); };
@@ -1294,13 +1948,18 @@ function bindAllEvents() {
   $('v-btn-measure').onclick = () => { const v = ensureViewer(); v.measureMode = !v.measureMode; v.pendingPt = null; v.dirty = true; $('v-btn-measure').classList.toggle('active', v.measureMode); $('viewer-canvas').classList.toggle('measure-cursor', v.measureMode); };
   $('v-btn-measure-undo').onclick = () => ensureViewer().undo();
   $('v-btn-measure-clear').onclick = () => ensureViewer().clearMeasurements();
-  $('v-btn-mold').onclick = () => { const v = ensureViewer(); v.moldActive = !v.moldActive; v.dirty = true; $('v-btn-mold').classList.toggle('active', v.moldActive); $('v-mold-bar').classList.toggle('hidden', !v.moldActive); if (v.moldActive) v.refreshMoldCheck(); };
+  $('v-btn-mold').onclick = () => {
+    const v = ensureViewer(); v.moldActive = !v.moldActive; v.dirty = true;
+    $('v-btn-mold').classList.toggle('active', v.moldActive);
+    $('v-mold-bar').classList.toggle('hidden', !v.moldActive);
+    applyClipState();
+    if (v.moldActive) v.refreshMoldCheck();
+  };
   $('v-mold-bar').querySelectorAll('[data-axis]').forEach((b) => (b.onclick = () => { const v = ensureViewer(); v.pullDir = b.dataset.axis.split(',').map(Number); v.dirty = true; $('v-mold-bar').querySelectorAll('.v-axis-btn').forEach((x) => x.classList.toggle('active', x === b)); if (v.moldActive) v.refreshMoldCheck(); }));
   $('v-mold-cam-dir').onclick = () => { $('v-mold-bar').querySelectorAll('.v-axis-btn').forEach((x) => x.classList.remove('active')); $('v-mold-cam-dir').classList.add('active'); ensureViewer().setPullFromCamera(); };
   $('v-mold-deg').oninput = () => { const v = ensureViewer(); v.draftDeg = Math.max(0, Math.min(45, Number($('v-mold-deg').value) || 0)); v.dirty = true; if (v.moldActive) v.refreshMoldCheck(); };
   $('v-mold-shadow').onchange = () => { const v = ensureViewer(); v.shadowUndercut = $('v-mold-shadow').checked; v.dirty = true; if (v.moldActive) v.refreshMoldCheck(); };
   $('v-mold-wire').onchange = () => { const v = ensureViewer(); v.moldWire = $('v-mold-wire').checked; v.dirty = true; };
-  $('v-slot-orig').onclick = () => viewer?.switchCompare('orig'); $('v-slot-dec').onclick = () => viewer?.switchCompare('dec');
   [['v-exp-single', 'single'], ['v-exp-10-ortho', 'ortho'], ['v-exp-10-50mm', '50mm'], ['v-exp-10-both', 'both']].forEach(([id, k]) => ($(id).onclick = () => doExportImages(k)));
 
   // Decimate page & modals
@@ -1330,7 +1989,12 @@ function bindAllEvents() {
   $('inp-custom-value').onkeydown = (e) => { if (e.key === 'Enter') $('btn-custom-save').click(); };
   document.querySelectorAll('.custom-preset').forEach((c) => (c.onclick = () => { $('inp-custom-value').value = c.dataset.size; $('sel-custom-unit').value = c.dataset.unit; }));
 
-  document.querySelectorAll('.s-tab-btn').forEach((b) => (b.onclick = () => { document.querySelectorAll('.s-tab-btn,.stab-panel').forEach((e) => e.classList.remove('active')); b.classList.add('active'); $(`stab-${b.dataset.stab}`).classList.add('active'); }));
+  document.querySelectorAll('.s-tab-btn').forEach((b) => (b.onclick = () => {
+    document.querySelectorAll('.s-tab-btn,.stab-panel').forEach((e) => e.classList.remove('active'));
+    b.classList.add('active');
+    $(`stab-${b.dataset.stab}`).classList.add('active');
+    requestAnimationFrame(() => updateLiquidSegments($('modal-settings')));
+  }));
   document.querySelectorAll('.tab-btn').forEach((b) => (b.onclick = () => { document.querySelectorAll('.tab-btn,.tab-panel').forEach((e) => e.classList.remove('active')); b.classList.add('active'); $(`tab-${b.dataset.tab}`).classList.add('active'); }));
   $('btn-hk-reset').onclick = () => { st.draftHotkeys = { ...DEFAULT_HOTKEYS }; st.recordingHk = null; renderHotkeysEditor(); };
   $('sel-mode').onchange = $('chk-same-dir').onchange = () => { syncUI(); scheduleSave(); };
@@ -1346,13 +2010,14 @@ function bindAllEvents() {
   $('btn-summary-x').onclick = $('btn-summary-ok').onclick = () => $('modal-summary').classList.add('hidden');
   $('btn-summary-open').onclick = () => locate(st.lastOut);
   $('sel-language').onchange = () => applyLanguage($('sel-language').value);
+  $('sel-ui-mode').onchange = () => setUiMode($('sel-ui-mode').value);
   $('chk-pc-fx').onchange = syncPcFxSubState;
   const closeSettingsCancel = () => {
     st.recordingHk = null;
-    if (st.prevSettingsLang && st.prevSettingsLang !== st.cfg.language) {
-      applyLanguage(st.prevSettingsLang);
-    }
+    if (st.prevSettingsLang && st.prevSettingsLang !== st.cfg.language) applyLanguage(st.prevSettingsLang);
+    if (st.prevSettingsUiMode && st.prevSettingsUiMode !== st.cfg.ui_mode) setUiMode(st.prevSettingsUiMode);
     st.prevSettingsLang = null;
+    st.prevSettingsUiMode = null;
     $('modal-settings').classList.add('hidden');
   };
   $('btn-settings-x').onclick = $('btn-settings-cancel').onclick = closeSettingsCancel;
@@ -1367,14 +2032,23 @@ function bindAllEvents() {
       ...collectCfg(),
       blender_path: st.blender.path || p,
       language: $('sel-language').value === 'en' ? 'en' : 'zh-CN',
+      ui_mode: $('sel-ui-mode').value === 'advanced' ? 'advanced' : 'compact',
       point_cloud_fx: $('chk-pc-fx').checked,
+      point_cloud_orbit: $('chk-pc-orbit').checked,
       point_cloud_style: $('sel-pc-style').value === 'night' ? 'night' : 'adaptive',
       point_cloud_speed: ['fast', 'standard', 'cinematic'].includes($('sel-pc-speed').value) ? $('sel-pc-speed').value : 'standard',
+      camera_inertia: $('chk-cam-inertia').checked,
+      zoom_to_mouse: $('chk-zoom-mouse').checked,
+      auto_fade_toolbar: $('chk-auto-fade-tb').checked,
       github_repo: $('inp-github-repo').value.trim(),
       hotkeys: { ...st.draftHotkeys },
     };
     st.prevSettingsLang = null;
+    st.prevSettingsUiMode = null;
+    setUiMode(st.cfg.ui_mode);
     syncPointCloudOptionsToViewer();
+    syncInteractionOptionsToViewer();
+    if (!st.cfg.auto_fade_toolbar) cancelAutoFade();
     applyLanguage(st.cfg.language);
     syncHotkeyLabels();
     await invoke('save_settings', { settings: st.cfg }).catch(() => {}); st.recordingHk = null; $('modal-settings').classList.add('hidden'); loadMatCapsOnce(true);
@@ -1392,7 +2066,7 @@ function bindAllEvents() {
 
   // Page 4: FBX Material Migration & Export events
   $('fbx-btn-pick').onclick = async () => { const s = await open({ title: '选择 .blend 工程', filters: [{ name: 'Blender 工程', extensions: ['blend'] }] }); if (s) setFbxSource(s); };
-  $('fbx-btn-clear').onclick = () => { if (!st.fbx.busy) { st.fbx = { sourcePath: '', outDir: '', stem: '', preview: null, exportRes: null, busy: false }; $('fbx-inp-out-dir').value = ''; $('fbx-mat-list').innerHTML = '<div class="helper-note">点击「1. 迁移材质并生成预览」后显示每个材质的迁移通道与移除节点组。</div>'; $('fbx-footer-status').textContent = '未选择 .blend 文件'; syncFbxUI(); } };
+  $('fbx-btn-clear').onclick = () => { if (!st.fbx.busy) { st.fbx = { sourcePath: '', outDir: '', stem: '', preview: null, exportRes: null, busy: false }; $('fbx-inp-out-dir').value = ''; $('fbx-mat-list').innerHTML = `<div class="helper-note">${t('dyn.fbxDefaultHint')}</div>`; $('fbx-footer-status').textContent = t('dyn.fbxNoFile'); syncFbxUI(); } };
   $('fbx-btn-pick-dir').onclick = async () => { const d = await open({ directory: true, title: '选择 FBX 套件导出父目录' }); if (d) { st.fbx.outDir = d; $('fbx-inp-out-dir').value = d; } };
   $('fbx-btn-preview').onclick = runFbxPreview;
   $('fbx-btn-export').onclick = runFbxConfirmExport;
@@ -1429,39 +2103,91 @@ function bindAllEvents() {
 
   // Global click & keyboard dispatcher
   document.addEventListener('click', (e) => { if (!$('row-context-menu').contains(e.target)) hideCtx(); if (!e.target.closest('.v-pop-wrap')) hideViewerPops(); });
-  window.addEventListener('blur', () => { hideCtx(); hideViewerPops(); });
+  window.addEventListener('blur', () => { hideCtx(); hideViewerPops(); cancelAutoFade(); });
+
   document.addEventListener('keydown', (e) => {
+    // ALWAYS block F5 browser reload in Tauri WebView2!
+    if (e.code === 'F5' || e.key === 'F5') e.preventDefault();
+
     if (st.recordingHk) {
       e.preventDefault(); e.stopPropagation();
       if (e.key === 'Escape') { st.recordingHk = null; return renderHotkeysEditor(); }
       const c = eventToCombo(e); if (c) { st.draftHotkeys[st.recordingHk] = c; st.recordingHk = null; renderHotkeysEditor(); }
       return;
     }
-    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
-    if (e.key === 'Escape') { if (viewer?.modalOp) return viewer.cancelModalTransform(); hideCtx(); hideViewerPops(); closeMulti(); closeCustom(); closeLanIp(); closeUpdateModal(); if (viewer?.measureMode) $('v-btn-measure').click(); return; }
+
+    const combo = eventToCombo(e);
+    const match = (a) => combo && getHk(a) === combo;
+
+    // Global Command Palette (Ctrl+K) works even inside most views
+    if (match('command_palette') || combo === 'Ctrl+KeyK') {
+      e.preventDefault();
+      cmdPalette?.toggle();
+      return;
+    }
+
+    if (cmdPalette?.isOpen()) return;
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
+
+    if (e.key === 'Escape') {
+      if (viewer?.modalOp) return viewer.cancelModalTransform();
+      hideCtx(); hideViewerPops(); hideTooltip();
+      closeMulti(); closeCustom(); closeLanIp(); closeUpdateModal();
+      if (viewer?.measureMode) $('v-btn-measure').click();
+      return;
+    }
+
     if (st.page === 'decimate' && e.key === 'Delete') return removeSel();
+
     if (st.page === 'viewer' && viewer) {
-      if (viewer.modalOp) { if (e.key === 'Enter') return viewer.commitModalTransform(); if (['x', 'y', 'z'].includes(e.key.toLowerCase())) return viewer.setModalAxis(e.key.toLowerCase()); }
-      const c = eventToCombo(e); if (!c) return;
-      const m = (a) => getHk(a) === c;
-      if (m('toggle_ortho')) { e.preventDefault(); $('v-btn-ortho').click(); }
-      else if (m('measure_undo') || c === 'Ctrl+KeyZ') { if (viewer.undo()) e.preventDefault(); }
-      else if (c === 'Ctrl+KeyY' || c === 'Ctrl+Shift+KeyZ') { if (viewer.redo()) e.preventDefault(); }
-      else if (m('grab')) { e.preventDefault(); viewer.beginModalTransform('grab'); }
-      else if (m('rotate')) { e.preventDefault(); viewer.beginModalTransform('rotate'); }
-      else if (m('scale')) { e.preventDefault(); viewer.beginModalTransform('scale'); }
-      else if (m('duplicate')) { e.preventDefault(); viewer.duplicateLayer(undefined, true); }
-      else if (m('reset_pos')) { e.preventDefault(); viewer.resetTransform('pos'); }
-      else if (m('reset_rot')) { e.preventDefault(); viewer.resetTransform('rot'); }
-      else if (m('reset_scale')) { e.preventDefault(); viewer.resetTransform('scale'); }
-      else if (m('toggle_n_panel')) { e.preventDefault(); $('vl-n-toggle').click(); }
-      else if (m('blink_compare') && viewer.comparePair) { e.preventDefault(); viewer.switchCompare(viewer.comparePair.showing === 'orig' ? 'dec' : 'orig'); }
-      else ['front', 'back', 'right', 'left', 'top', 'bottom', 'home', 'iso'].forEach((v) => { if (m(`view_${v}`)) viewer.setStandardView(v); });
+      if (viewer.modalOp) {
+        if (e.key === 'Enter') return viewer.commitModalTransform();
+        if (['x', 'y', 'z'].includes(e.key.toLowerCase())) return viewer.setModalAxis(e.key.toLowerCase());
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        actionDeleteSelected();
+        return;
+      }
+      if (!combo) return;
+      if (match('isolate_selected') || combo === 'F5') { e.preventDefault(); actionToggleIsolate(); }
+      else if (match('copy_screenshot')) { e.preventDefault(); doCopyClipboardShot(); }
+      else if (match('toggle_turntable')) { e.preventDefault(); actionToggleTurntable(); }
+      else if (match('select_all')) { e.preventDefault(); actionSelectAll(); }
+      else if (match('deselect_all')) { e.preventDefault(); actionDeselectAll(); }
+      else if (match('focus_selected') || e.code === 'NumpadDecimal') { e.preventDefault(); actionFocusSelected(); }
+      else if (match('hide_selected')) { e.preventDefault(); actionHideSelected(); }
+      else if (match('unhide_all')) { e.preventDefault(); actionUnhideAll(); }
+      else if (match('toggle_ortho')) { e.preventDefault(); $('v-btn-ortho').click(); }
+      else if (match('measure_undo') || combo === 'Ctrl+KeyZ') { if (viewer.undo()) e.preventDefault(); }
+      else if (combo === 'Ctrl+KeyY' || combo === 'Ctrl+Shift+KeyZ') { if (viewer.redo()) e.preventDefault(); }
+      else if (match('grab')) { e.preventDefault(); viewer.beginModalTransform('grab'); }
+      else if (match('rotate')) { e.preventDefault(); viewer.beginModalTransform('rotate'); }
+      else if (match('scale')) { e.preventDefault(); viewer.beginModalTransform('scale'); }
+      else if (match('duplicate')) { e.preventDefault(); viewer.duplicateLayer(undefined, true); }
+      else if (match('reset_pos')) { e.preventDefault(); viewer.resetTransform('pos'); }
+      else if (match('reset_rot')) { e.preventDefault(); viewer.resetTransform('rot'); }
+      else if (match('reset_scale')) { e.preventDefault(); viewer.resetTransform('scale'); }
+      else if (match('toggle_n_panel')) { e.preventDefault(); $('vl-n-toggle').click(); }
+      else if (match('blink_compare') && viewer.comparePair) {
+        e.preventDefault();
+        applyCompareSplit(false, st.compareSplitX);
+        viewer.switchCompare(viewer.comparePair.showing === 'orig' ? 'dec' : 'orig');
+      }
+      else ['front', 'back', 'right', 'left', 'top', 'bottom', 'home', 'iso'].forEach((v) => { if (match(`view_${v}`)) viewer.setStandardView(v); });
     }
   });
 }
 
 (async () => {
+  initTooltips({ getHotkeyLabel: (hk) => prettyKey(getHk(hk)) });
+  initLiquidSegments();
+  initSpotlightGlow();
+  cmdPalette = createCommandPalette({
+    getCommands: getCommandList,
+    getHotkeyLabel: (hk) => prettyKey(getHk(hk)),
+  });
+
   bindAllEvents();
   try { st.cfg = { ...st.cfg, ...(await invoke('load_settings')) }; } catch {}
   applyCfg(st.cfg);
@@ -1480,6 +2206,7 @@ function bindAllEvents() {
     }
   });
   renderTable(); renderBlendList(); syncRenderModeUI(); syncFbxUI(); refreshLanPeers();
+  requestAnimationFrame(() => updateLiquidSegments());
   setInterval(() => { if (st.page === 'render' && !st.renderRunning) refreshLanPeers(); }, 3000);
   setTimeout(() => checkAppUpdate({ silent: true }), 1800);
 })();

@@ -109,7 +109,7 @@ pub fn handle_mcp_request(req: &Value) -> Option<Value> {
         "initialize" => ok_resp(json!({
             "protocolVersion": "2024-11-05",
             "capabilities": { "tools": {} },
-            "serverInfo": { "name": "meshmate", "version": "5.1.0" }
+            "serverInfo": { "name": "meshmate", "version": env!("CARGO_PKG_VERSION") }
         })),
         "ping" => ok_resp(json!({})),
         "tools/list" => ok_resp(json!({

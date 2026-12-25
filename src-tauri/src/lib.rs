@@ -77,6 +77,15 @@ pub fn default_hotkeys() -> HashMap<String, String> {
         ("view_home", "Home"),
         ("view_iso", "KeyI"),
         ("toggle_n_panel", "KeyN"),
+        ("select_all", "KeyA"),
+        ("deselect_all", "Alt+KeyA"),
+        ("focus_selected", "KeyF"),
+        ("hide_selected", "KeyH"),
+        ("unhide_all", "Alt+KeyH"),
+        ("isolate_selected", "F5"),
+        ("command_palette", "Ctrl+KeyK"),
+        ("copy_screenshot", "Ctrl+Shift+KeyC"),
+        ("toggle_turntable", "KeyT"),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -91,9 +100,16 @@ pub struct AppSettings {
     pub same_dir: bool, pub custom_output_dir: String, pub format: String, pub suffix: String,
     pub theme: String, pub auto_run: bool, pub viewer_bg: String,
     pub language: String,
+    pub ui_mode: String,
     pub point_cloud_fx: bool,
     pub point_cloud_style: String,
     pub point_cloud_speed: String,
+    pub point_cloud_orbit: bool,
+    pub camera_inertia: bool,
+    pub zoom_to_mouse: bool,
+    pub auto_fade_toolbar: bool,
+    pub show_floor_grid: bool,
+    pub random_part_color: bool,
     pub lan_worker_enabled: bool, pub lan_worker_pin: String,
     pub github_repo: String,
     pub hotkeys: HashMap<String, String>,
@@ -106,9 +122,16 @@ impl Default for AppSettings {
             same_dir: true, custom_output_dir: "".into(), format: "stl".into(), suffix: "_lite".into(),
             theme: "light".into(), auto_run: false, viewer_bg: "white".into(),
             language: "zh-CN".into(),
+            ui_mode: "compact".into(),
             point_cloud_fx: true,
             point_cloud_style: "adaptive".into(),
             point_cloud_speed: "standard".into(),
+            point_cloud_orbit: true,
+            camera_inertia: true,
+            zoom_to_mouse: true,
+            auto_fade_toolbar: true,
+            show_floor_grid: false,
+            random_part_color: false,
             lan_worker_enabled: false, lan_worker_pin: "".into(),
             github_repo: updater::DEFAULT_GITHUB_REPO.into(),
             hotkeys: default_hotkeys(),
@@ -130,6 +153,7 @@ impl AppSettings {
             self.viewer_bg = "white".into();
         }
         if self.language != "zh-CN" && self.language != "en" { self.language = "zh-CN".into(); }
+        if self.ui_mode != "compact" && self.ui_mode != "advanced" { self.ui_mode = "compact".into(); }
         if self.point_cloud_style != "adaptive" && self.point_cloud_style != "night" {
             self.point_cloud_style = "adaptive".into();
         }
@@ -1163,6 +1187,242 @@ fn save_single_png(request: Request<'_>) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({ "path": path, "bytes": bytes, "elapsedMs": (t0.elapsed().as_secs_f64() * 10000.0).round() / 10.0 }))
 }
 
+/// Build a 32-bit BGRA `CF_DIBV5` buffer (124-byte `BITMAPV5HEADER` + bottom-up BGRA pixels).
+/// Input `bottom_up_rgba` is WebGL `readPixels` RGBA8 order (already bottom-up, matching positive `bV5Height`).
+pub fn build_dibv5_clipboard_buffer(width: u32, height: u32, bottom_up_rgba: &[u8]) -> Result<Vec<u8>, String> {
+    if width == 0 || height == 0 {
+        return Err("图像尺寸无效".into());
+    }
+    let pixel_bytes = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or("图像尺寸溢出")?;
+    if pixel_bytes > u32::MAX as usize || width > i32::MAX as u32 || height > i32::MAX as u32 {
+        return Err("图像尺寸超出 DIBV5 范围".into());
+    }
+    if bottom_up_rgba.len() < pixel_bytes {
+        return Err("RGBA 像素缓冲截断".into());
+    }
+
+    const HEADER_SIZE: usize = 124;
+    const BI_BITFIELDS: u32 = 3;
+    const LCS_SRGB: u32 = 0x7352_4742; // 'sRGB'
+    const LCS_GM_IMAGES: u32 = 4;
+
+    let mut buf = vec![0u8; HEADER_SIZE + pixel_bytes];
+    buf[0..4].copy_from_slice(&(HEADER_SIZE as u32).to_le_bytes()); // bV5Size
+    buf[4..8].copy_from_slice(&(width as i32).to_le_bytes());       // bV5Width
+    buf[8..12].copy_from_slice(&(height as i32).to_le_bytes());     // bV5Height (positive = bottom-up)
+    buf[12..14].copy_from_slice(&1u16.to_le_bytes());               // bV5Planes
+    buf[14..16].copy_from_slice(&32u16.to_le_bytes());              // bV5BitCount
+    buf[16..20].copy_from_slice(&BI_BITFIELDS.to_le_bytes());       // bV5Compression
+    buf[20..24].copy_from_slice(&(pixel_bytes as u32).to_le_bytes()); // bV5SizeImage
+    buf[40..44].copy_from_slice(&0x00FF_0000u32.to_le_bytes());     // bV5RedMask
+    buf[44..48].copy_from_slice(&0x0000_FF00u32.to_le_bytes());     // bV5GreenMask
+    buf[48..52].copy_from_slice(&0x0000_00FFu32.to_le_bytes());     // bV5BlueMask
+    buf[52..56].copy_from_slice(&0xFF00_0000u32.to_le_bytes());     // bV5AlphaMask
+    buf[56..60].copy_from_slice(&LCS_SRGB.to_le_bytes());           // bV5CSType
+    buf[108..112].copy_from_slice(&LCS_GM_IMAGES.to_le_bytes());    // bV5Intent
+
+    // RGBA8 -> BGRA8 pixel swizzle (preserving bottom-up row order)
+    let dst_pixels = &mut buf[HEADER_SIZE..];
+    for (src, dst) in bottom_up_rgba[..pixel_bytes].chunks_exact(4).zip(dst_pixels.chunks_exact_mut(4)) {
+        dst[0] = src[2];
+        dst[1] = src[1];
+        dst[2] = src[0];
+        dst[3] = src[3];
+    }
+    Ok(buf)
+}
+
+/// Pure-Rust in-memory lossless 32-bit RGBA PNG encoder (Sub filter + fast Zlib).
+pub fn encode_rgba_png_bytes(width: u32, height: u32, rgba: &[u8], flip_y: bool) -> Result<Vec<u8>, String> {
+    use flate2::write::ZlibEncoder;
+    use flate2::Compression;
+    use std::io::Write;
+
+    let (w, h) = (width as usize, height as usize);
+    let row_bytes = w.checked_mul(4).ok_or("图像宽度溢出")?;
+    let total_bytes = row_bytes.checked_mul(h).ok_or("图像尺寸溢出")?;
+    if w == 0 || h == 0 || rgba.len() < total_bytes {
+        return Err("RGBA 像素缓冲尺寸无效".into());
+    }
+
+    let mut enc = ZlibEncoder::new(Vec::with_capacity((total_bytes / 6).max(4096)), Compression::fast());
+    let mut row_buf = vec![0u8; row_bytes + 1];
+    row_buf[0] = 1; // PNG Sub filter
+    for y in 0..h {
+        let src_y = if flip_y { h - 1 - y } else { y };
+        let row = &rgba[src_y * row_bytes..(src_y + 1) * row_bytes];
+        row_buf[1..5].copy_from_slice(&row[0..4]);
+        for i in 4..row_bytes {
+            row_buf[i + 1] = row[i].wrapping_sub(row[i - 4]);
+        }
+        enc.write_all(&row_buf).map_err(|e| format!("PNG 压缩失败: {e}"))?;
+    }
+    let zlib_data = enc.finish().map_err(|e| format!("PNG 压缩结束失败: {e}"))?;
+
+    fn push_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        out.extend_from_slice(kind);
+        out.extend_from_slice(data);
+        let mut h = crc32fast::Hasher::new();
+        h.update(kind);
+        h.update(data);
+        out.extend_from_slice(&h.finalize().to_be_bytes());
+    }
+
+    let mut png = Vec::with_capacity(64 + zlib_data.len());
+    png.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
+    let mut ihdr = [0u8; 13];
+    ihdr[0..4].copy_from_slice(&width.to_be_bytes());
+    ihdr[4..8].copy_from_slice(&height.to_be_bytes());
+    ihdr[8] = 8; // 8-bit
+    ihdr[9] = 6; // RGBA
+    push_chunk(&mut png, b"IHDR", &ihdr);
+    push_chunk(&mut png, b"IDAT", &zlib_data);
+    push_chunk(&mut png, b"IEND", &[]);
+    Ok(png)
+}
+
+#[cfg(target_os = "windows")]
+fn write_windows_clipboard_image(dibv5: &[u8], png_bytes: &[u8]) -> Result<(), String> {
+    use std::ffi::c_void;
+
+    const CF_DIBV5: u32 = 17;
+    const GMEM_MOVEABLE: u32 = 0x0002;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn OpenClipboard(hwnd: isize) -> i32;
+        fn EmptyClipboard() -> i32;
+        fn SetClipboardData(format: u32, hmem: *mut c_void) -> *mut c_void;
+        fn CloseClipboard() -> i32;
+        fn RegisterClipboardFormatW(name: *const u16) -> u32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
+        fn GlobalLock(hmem: *mut c_void) -> *mut c_void;
+        fn GlobalUnlock(hmem: *mut c_void) -> i32;
+        fn GlobalFree(hmem: *mut c_void) -> *mut c_void;
+    }
+
+    struct ClipboardGuard;
+    impl Drop for ClipboardGuard {
+        fn drop(&mut self) {
+            unsafe { let _ = CloseClipboard(); }
+        }
+    }
+
+    unsafe fn set_format(format: u32, data: &[u8]) -> Result<(), String> {
+        let hmem = GlobalAlloc(GMEM_MOVEABLE, data.len());
+        if hmem.is_null() {
+            return Err("剪贴板内存分配失败 (GlobalAlloc)".into());
+        }
+        let ptr = GlobalLock(hmem);
+        if ptr.is_null() {
+            let _ = GlobalFree(hmem);
+            return Err("剪贴板内存锁定失败 (GlobalLock)".into());
+        }
+        std::ptr::copy_nonoverlapping(data.as_ptr(), ptr as *mut u8, data.len());
+        let _ = GlobalUnlock(hmem);
+        if SetClipboardData(format, hmem).is_null() {
+            let _ = GlobalFree(hmem);
+            return Err(format!("写入剪贴板格式 {format} 失败 (SetClipboardData)"));
+        }
+        Ok(())
+    }
+
+    let mut opened = false;
+    for _ in 0..5 {
+        if unsafe { OpenClipboard(0) } != 0 {
+            opened = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(12));
+    }
+    if !opened {
+        return Err("无法打开系统剪贴板（可能正被其他程序占用）".into());
+    }
+    let _guard = ClipboardGuard;
+
+    unsafe {
+        if EmptyClipboard() == 0 {
+            return Err("清空系统剪贴板失败".into());
+        }
+        let png_fmt_name: [u16; 4] = [b'P' as u16, b'N' as u16, b'G' as u16, 0];
+        let cf_png = RegisterClipboardFormatW(png_fmt_name.as_ptr());
+        if cf_png != 0 {
+            set_format(cf_png, png_bytes)?;
+        }
+        set_format(CF_DIBV5, dibv5)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn copy_rgba_to_clipboard(request: Request<'_>) -> Result<serde_json::Value, String> {
+    let t0 = std::time::Instant::now();
+    let raw = match request.body() {
+        InvokeBody::Raw(b) => b,
+        InvokeBody::Json(_) => return Err("需要二进制 RGBA 像素缓冲".into()),
+    };
+    if raw.len() < 8 { return Err("像素缓冲无效".into()); }
+    let meta_len = u32::from_le_bytes(raw[0..4].try_into().unwrap()) as usize;
+    let data_off = (4 + meta_len + 3) & !3;
+    if data_off > raw.len() { return Err("像素缓冲头截断".into()); }
+    let meta: serde_json::Value = serde_json::from_slice(&raw[4..4 + meta_len]).map_err(|e| e.to_string())?;
+    let w = meta.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+    let h = meta.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+    let pixels = &raw[data_off..];
+    let raw_len = (w as usize).checked_mul(h as usize).and_then(|n| n.checked_mul(4)).ok_or("图像尺寸溢出")?;
+    if w == 0 || h == 0 || pixels.len() < raw_len {
+        return Err("RGBA 像素缓冲尺寸不匹配".into());
+    }
+
+    let dibv5 = build_dibv5_clipboard_buffer(w, h, &pixels[..raw_len])?;
+    let png_bytes = encode_rgba_png_bytes(w, h, &pixels[..raw_len], true)?;
+
+    #[cfg(target_os = "windows")]
+    write_windows_clipboard_image(&dibv5, &png_bytes)?;
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (&dibv5, &png_bytes);
+        return Err("当前平台暂不支持原生剪贴板图像复制".into());
+    }
+
+    let ms = (t0.elapsed().as_secs_f64() * 10000.0).round() / 10.0;
+    Ok(serde_json::json!({ "bytes": raw_len, "elapsedMs": ms }))
+}
+
+#[tauri::command]
+fn native_start_drag(window: tauri::WebviewWindow) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn ReleaseCapture() -> i32;
+            fn PostMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> i32;
+        }
+        let hwnd = window.hwnd().map_err(|e| e.to_string())?;
+        const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+        const HTCAPTION: usize = 2;
+        unsafe {
+            let _ = ReleaseCapture();
+            if PostMessageW(hwnd.0 as isize, WM_NCLBUTTONDOWN, HTCAPTION, 0) == 0 {
+                return Err("PostMessageW 触发窗口拖动失败".into());
+            }
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        window.start_dragging().map_err(|e| e.to_string())
+    }
+}
+
 #[tauri::command]
 fn begin_ten_view_export(
     state: State<AppState>, sheet_w: u32, sheet_h: u32, save_path: String, save_tiles: bool, draw_grid: bool,
@@ -1329,7 +1589,8 @@ pub fn run() {
             get_lan_status, set_lan_worker_config, list_lan_peers, scan_lan_peers, add_manual_lan_peer,
             load_viewer_mesh, remove_viewer_asset, read_file_binary, register_viewer_raw_mesh,
             export_viewer_mesh_to_temp_stl, pick_scene_point, run_viewer_moldcheck,
-            save_scene_models, save_single_png, begin_ten_view_export, push_ten_view_tile,
+            save_scene_models, save_single_png, copy_rgba_to_clipboard, native_start_drag,
+            begin_ten_view_export, push_ten_view_tile,
             finish_ten_view_export, resolve_blend_output_paths, preview_blend_for_fbx, confirm_export_fbx_bundle,
             list_blender_matcaps, check_app_update, install_app_update, get_mcp_config_snippet
         ])

@@ -189,7 +189,7 @@ fn prop_blender_launcher_resolution_and_rejection() {
 #[test]
 fn prop_settings_sanitization_bounds() {
     let mut rng = Rng::new(0xC0FFEE);
-    // Default must be 50 MB / STL / _lite / join / white bg / KeyB toggle_ortho
+    // Default must be 50 MB / STL / _lite / join / white bg / KeyB toggle_ortho + v5.3 defaults
     let def = AppSettings::default();
     assert_eq!(def.target_value, 50.0);
     assert_eq!(def.target_unit, "MB");
@@ -197,10 +197,26 @@ fn prop_settings_sanitization_bounds() {
     assert_eq!(def.suffix, "_lite");
     assert_eq!(def.viewer_bg, "white");
     assert_eq!(def.language, "zh-CN");
+    assert_eq!(def.ui_mode, "compact");
     assert!(def.point_cloud_fx);
     assert_eq!(def.point_cloud_style, "adaptive");
     assert_eq!(def.point_cloud_speed, "standard");
+    assert!(def.point_cloud_orbit);
+    assert!(def.camera_inertia);
+    assert!(def.zoom_to_mouse);
+    assert!(def.auto_fade_toolbar);
+    assert!(!def.show_floor_grid);
+    assert!(!def.random_part_color);
     assert_eq!(def.hotkeys.get("toggle_ortho").map(String::as_str), Some("KeyB"));
+    assert_eq!(def.hotkeys.get("select_all").map(String::as_str), Some("KeyA"));
+    assert_eq!(def.hotkeys.get("deselect_all").map(String::as_str), Some("Alt+KeyA"));
+    assert_eq!(def.hotkeys.get("focus_selected").map(String::as_str), Some("KeyF"));
+    assert_eq!(def.hotkeys.get("hide_selected").map(String::as_str), Some("KeyH"));
+    assert_eq!(def.hotkeys.get("unhide_all").map(String::as_str), Some("Alt+KeyH"));
+    assert_eq!(def.hotkeys.get("isolate_selected").map(String::as_str), Some("F5"));
+    assert_eq!(def.hotkeys.get("command_palette").map(String::as_str), Some("Ctrl+KeyK"));
+    assert_eq!(def.hotkeys.get("copy_screenshot").map(String::as_str), Some("Ctrl+Shift+KeyC"));
+    assert_eq!(def.hotkeys.get("toggle_turntable").map(String::as_str), Some("KeyT"));
 
     let modes = ["size", "ratio", "bogus", ""];
     let units = ["MB", "KB", "TB", ""];
@@ -208,6 +224,7 @@ fn prop_settings_sanitization_bounds() {
     let fmts = ["same", "stl", "obj", "glb", "fbx", "ply", "usd", "abc", "blend", "exe", "dae"];
     let bgs = ["white", "transparent", "black", "blue", "slate", "neon", ""];
     let langs = ["zh-CN", "en", "ja", ""];
+    let ui_modes = ["compact", "advanced", "pro", ""];
     let pc_styles = ["adaptive", "night", "neon", ""];
     let pc_speeds = ["fast", "standard", "cinematic", "turbo", ""];
     for i in 0..500 {
@@ -231,9 +248,16 @@ fn prop_settings_sanitization_bounds() {
             auto_run: i % 2 == 0,
             viewer_bg: bgs[rng.usize(0, bgs.len() - 1)].into(),
             language: langs[rng.usize(0, langs.len() - 1)].into(),
+            ui_mode: ui_modes[rng.usize(0, ui_modes.len() - 1)].into(),
             point_cloud_fx: i % 2 == 0,
             point_cloud_style: pc_styles[rng.usize(0, pc_styles.len() - 1)].into(),
             point_cloud_speed: pc_speeds[rng.usize(0, pc_speeds.len() - 1)].into(),
+            point_cloud_orbit: i % 3 == 0,
+            camera_inertia: i % 2 == 1,
+            zoom_to_mouse: i % 4 != 0,
+            auto_fade_toolbar: i % 5 != 0,
+            show_floor_grid: i % 3 == 1,
+            random_part_color: i % 7 == 0,
             lan_worker_enabled: i % 2 == 0,
             lan_worker_pin: rng.ascii_str(6),
             github_repo: rng.ascii_str(12),
@@ -251,10 +275,16 @@ fn prop_settings_sanitization_bounds() {
         assert!(["same", "stl", "obj", "glb", "fbx", "ply", "usd", "abc", "blend"].contains(&clean.format.as_str()));
         assert!(["white", "transparent", "black", "blue", "slate"].contains(&clean.viewer_bg.as_str()));
         assert!(clean.language == "zh-CN" || clean.language == "en");
+        assert!(clean.ui_mode == "compact" || clean.ui_mode == "advanced");
         assert!(clean.point_cloud_style == "adaptive" || clean.point_cloud_style == "night");
         assert!(["fast", "standard", "cinematic"].contains(&clean.point_cloud_speed.as_str()));
-        assert!(clean.hotkeys.contains_key("toggle_ortho"));
-        assert!(clean.hotkeys.contains_key("measure_undo"));
+        for k in [
+            "toggle_ortho", "measure_undo", "select_all", "deselect_all", "focus_selected",
+            "hide_selected", "unhide_all", "isolate_selected", "command_palette",
+            "copy_screenshot", "toggle_turntable",
+        ] {
+            assert!(clean.hotkeys.contains_key(k), "missing default hotkey {k}");
+        }
         // Idempotence: sanitize(sanitize(x)) == sanitize(x)
         assert_eq!(clean.clone().sanitized(), clean);
     }
@@ -604,7 +634,7 @@ fn test_mcp_jsonrpc_protocol_and_tools() {
 
     let init = handle_mcp_request(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}})).unwrap();
     assert_eq!(init["result"]["serverInfo"]["name"], "meshmate");
-    assert_eq!(init["result"]["serverInfo"]["version"], "5.1.0");
+    assert_eq!(init["result"]["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
 
     // Notification (no id) returns None
     assert!(handle_mcp_request(&json!({"jsonrpc":"2.0","method":"notifications/initialized"})).is_none());
@@ -1274,19 +1304,85 @@ fn prop_settings_migrates_legacy_meshlite_to_meshmate() {
     assert_eq!(migrated.lan_worker_pin, "5151");
     assert_eq!(migrated.theme, "dark");
     assert_eq!(migrated.language, "zh-CN");
+    assert_eq!(migrated.ui_mode, "compact");
     assert!(migrated.point_cloud_fx);
     assert_eq!(migrated.point_cloud_style, "adaptive");
     assert_eq!(migrated.point_cloud_speed, "standard");
+    assert!(migrated.point_cloud_orbit);
+    assert!(migrated.camera_inertia);
+    assert!(migrated.zoom_to_mouse);
+    assert!(migrated.auto_fade_toolbar);
+    assert!(!migrated.show_floor_grid);
+    assert!(!migrated.random_part_color);
     assert_eq!(migrated.hotkeys.get("toggle_ortho").map(String::as_str), Some("Numpad5"));
     assert_eq!(migrated.hotkeys.get("toggle_n_panel").map(String::as_str), Some("KeyN"));
+    assert_eq!(migrated.hotkeys.get("select_all").map(String::as_str), Some("KeyA"));
+    assert_eq!(migrated.hotkeys.get("deselect_all").map(String::as_str), Some("Alt+KeyA"));
+    assert_eq!(migrated.hotkeys.get("focus_selected").map(String::as_str), Some("KeyF"));
+    assert_eq!(migrated.hotkeys.get("hide_selected").map(String::as_str), Some("KeyH"));
+    assert_eq!(migrated.hotkeys.get("unhide_all").map(String::as_str), Some("Alt+KeyH"));
+    assert_eq!(migrated.hotkeys.get("isolate_selected").map(String::as_str), Some("F5"));
+    assert_eq!(migrated.hotkeys.get("command_palette").map(String::as_str), Some("Ctrl+KeyK"));
+    assert_eq!(migrated.hotkeys.get("copy_screenshot").map(String::as_str), Some("Ctrl+Shift+KeyC"));
+    assert_eq!(migrated.hotkeys.get("toggle_turntable").map(String::as_str), Some("KeyT"));
 
     // 2. Once primary MeshMate settings exists -> primary takes precedence!
     fs::create_dir_all(primary.parent().unwrap()).unwrap();
-    fs::write(&primary, r#"{ "blender_path": "D:\\NewBlender\\blender.exe", "github_repo": "demo/MeshMate" }"#).unwrap();
+    fs::write(&primary, r#"{ "blender_path": "D:\\NewBlender\\blender.exe", "github_repo": "demo/MeshMate", "ui_mode": "advanced", "show_floor_grid": true }"#).unwrap();
     let loaded = load_settings_from_paths(&primary, &legacy);
     assert_eq!(loaded.blender_path, r"D:\NewBlender\blender.exe");
     assert_eq!(loaded.github_repo, "demo/MeshMate");
+    assert_eq!(loaded.ui_mode, "advanced");
+    assert!(loaded.show_floor_grid);
+    assert!(loaded.point_cloud_orbit);
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_build_dibv5_clipboard_buffer_layout() {
+    // 2x2 bottom-up RGBA8 image with 4 distinct pixels
+    let rgba: Vec<u8> = vec![
+        10, 20, 30, 40,     // (x=0, y_bottom=0)
+        255, 0, 128, 255,   // (x=1, y_bottom=0)
+        1, 2, 3, 4,         // (x=0, y_bottom=1)
+        200, 150, 100, 50,  // (x=1, y_bottom=1)
+    ];
+    let buf = build_dibv5_clipboard_buffer(2, 2, &rgba).expect("valid 2x2 DIBV5 buffer");
+    assert_eq!(buf.len(), 124 + 16);
+
+    // BITMAPV5HEADER exact field layout
+    assert_eq!(u32::from_le_bytes(buf[0..4].try_into().unwrap()), 124);         // bV5Size
+    assert_eq!(i32::from_le_bytes(buf[4..8].try_into().unwrap()), 2);           // bV5Width
+    assert_eq!(i32::from_le_bytes(buf[8..12].try_into().unwrap()), 2);          // bV5Height (positive = bottom-up)
+    assert_eq!(u16::from_le_bytes(buf[12..14].try_into().unwrap()), 1);         // bV5Planes
+    assert_eq!(u16::from_le_bytes(buf[14..16].try_into().unwrap()), 32);        // bV5BitCount
+    assert_eq!(u32::from_le_bytes(buf[16..20].try_into().unwrap()), 3);         // bV5Compression = BI_BITFIELDS
+    assert_eq!(u32::from_le_bytes(buf[20..24].try_into().unwrap()), 16);        // bV5SizeImage
+    assert_eq!(u32::from_le_bytes(buf[40..44].try_into().unwrap()), 0x00FF0000);// bV5RedMask
+    assert_eq!(u32::from_le_bytes(buf[44..48].try_into().unwrap()), 0x0000FF00);// bV5GreenMask
+    assert_eq!(u32::from_le_bytes(buf[48..52].try_into().unwrap()), 0x000000FF);// bV5BlueMask
+    assert_eq!(u32::from_le_bytes(buf[52..56].try_into().unwrap()), 0xFF000000);// bV5AlphaMask
+    assert_eq!(u32::from_le_bytes(buf[56..60].try_into().unwrap()), 0x73524742);// bV5CSType = LCS_sRGB
+
+    // BGRA8 pixel swizzle verification (row order preserved bottom-up)
+    assert_eq!(&buf[124..140], &[
+        30, 20, 10, 40,
+        128, 0, 255, 255,
+        3, 2, 1, 4,
+        100, 150, 200, 50,
+    ]);
+
+    // Invalid inputs rejected cleanly
+    assert!(build_dibv5_clipboard_buffer(0, 2, &rgba).is_err());
+    assert!(build_dibv5_clipboard_buffer(2, 2, &rgba[..12]).is_err());
+
+    // Bonus: verify in-memory PNG encoder produces valid 2x2 RGBA PNG with top-down flip
+    let png = encode_rgba_png_bytes(2, 2, &rgba, true).expect("valid PNG bytes");
+    assert_eq!(&png[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+    assert_eq!(&png[12..16], b"IHDR");
+    assert_eq!(u32::from_be_bytes(png[16..20].try_into().unwrap()), 2);
+    assert_eq!(u32::from_be_bytes(png[20..24].try_into().unwrap()), 2);
+    assert_eq!(png[25], 6); // 32-bit RGBA
 }
 
 #[test]

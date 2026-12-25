@@ -1,11 +1,14 @@
 /**
- * MeshLite v5.0 — Ultra-Fast Multi-Layer WebGL2 3D Viewer
- * - Multi-model scene layers & Collections with linked group transforms (Move / Rotate / Uniform Scale / Duplicate / Reset)
- * - Global 80-step Undo / Redo (Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z) with GC-safe GPU/Rust asset retention
- * - Instant ResizeObserver redraw (zero window-resize stretching)
- * - Background modes: White (default), Transparent RGBA, Black, Blue, Slate
- * - 4x MSAA Offscreen FBO streaming for 9177x5162 Ten-View (Ortho + 50mm Perspective) & Single-Shot PNG
- * - Blender Turntable Z-Up Navigation + G/R/S Modal Transforms + MoldCheck Pro + BVH Click-to-Measure
+ * MeshMate v5.3.0 — Ultra-Fast Event-Driven Multi-Layer WebGL2 3D Viewer Engine
+ * - True Event-Driven On-Demand Rendering (0% idle CPU/GPU; automatic rAF via dirty setter)
+ * - 100x Cinematic Point-Cloud Assembly Reveal: Area-Weighted CDF Sampling, 3D Comet Energy Ribbons,
+ *   2-Level Offscreen HDR Gaussian Bloom FBO, 4-Point Diamond Star Flares, Iridescent Wave-Front & Intro Orbit Sweep
+ * - Blender Native Controls: MMB Orbit, Shift+MMB/RMB Pan, Wheel/Ctrl+MMB Zoom, Alt+MMB Snap, LMB Box-Select
+ * - Smooth Damped Camera Inertia + Zoom-to-Mouse Cursor + Camera Persistence across model reloads
+ * - Interactive Blender Top-Right 3D RGB Axis Orientation Orb
+ * - Real-Time GPU Section Cut / Clip Plane + Multi-Model Selection Fresnel Rim Glow + Random Morandi Part Colors
+ * - Split-Screen Glowing Wipe Compare + Infinite Analytic-fwidth Floor Grid + 360° Turntable Auto-Spin
+ * - Auto-Arrange Grid, Clipboard HD Shot, 96x96 Isolated Thumbnail Renderer & Scene Triangle Stats
  */
 import { invoke } from '@tauri-apps/api/core';
 
@@ -30,6 +33,31 @@ const ISO_VIEWS = {
   iso_bbl: { yaw: -3 * Math.PI / 4, pitch: -ISO_PITCH },
 };
 
+// Curated 12-color low-saturation Morandi palette (kept luminous so MatCap shading stays crisp)
+const MORANDI_PALETTE = [
+  [0.95, 0.82, 0.79], // dusty rose
+  [0.78, 0.88, 0.96], // slate sky
+  [0.82, 0.92, 0.83], // sage leaf
+  [0.96, 0.90, 0.76], // warm sand
+  [0.87, 0.82, 0.96], // soft lavender
+  [0.77, 0.91, 0.91], // misty teal
+  [0.95, 0.85, 0.75], // muted apricot
+  [0.84, 0.86, 0.94], // periwinkle mist
+  [0.90, 0.89, 0.78], // dry olive
+  [0.94, 0.81, 0.88], // mauve silk
+  [0.80, 0.90, 0.87], // eucalyptus
+  [0.91, 0.86, 0.82], // warm stone
+];
+
+const AXIS_ORB_DEFS = [
+  { id: 'px', view: 'right',  flip: 'left',   dir: [1, 0, 0],  col: '#ef4444', lbl: 'X',  pos: true },
+  { id: 'nx', view: 'left',   flip: 'right',  dir: [-1, 0, 0], col: '#ef4444', lbl: '-X', pos: false },
+  { id: 'py', view: 'back',   flip: 'front',  dir: [0, 1, 0],  col: '#22c55e', lbl: 'Y',  pos: true },
+  { id: 'ny', view: 'front',  flip: 'back',   dir: [0, -1, 0], col: '#22c55e', lbl: '-Y', pos: false },
+  { id: 'pz', view: 'top',    flip: 'bottom', dir: [0, 0, 1],  col: '#3b82f6', lbl: 'Z',  pos: true },
+  { id: 'nz', view: 'bottom', flip: 'top',    dir: [0, 0, -1], col: '#3b82f6', lbl: '-Z', pos: false },
+];
+
 function distPtToSeg2D(px, py, ax, ay, bx, by) {
   const vx = bx - ax, vy = by - ay, len2 = vx * vx + vy * vy;
   if (len2 < 1e-6) return Math.hypot(px - ax, py - ay);
@@ -37,11 +65,21 @@ function distPtToSeg2D(px, py, ax, ay, bx, by) {
   return Math.hypot(px - (ax + vx * t), py - (ay + vy * t));
 }
 
+function hashString32(str) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
 const MESH_VS = `#version 300 es
 precision highp float;
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNrm;
 uniform mat4 uMVP;
+uniform mat4 uModel;
 uniform mat3 uWorldNrm;
 uniform mat3 uViewNrm;
 uniform vec2 uRevealZ;
@@ -50,9 +88,11 @@ out vec3 vViewNrm;
 out vec3 vBary;
 out float vLocalH;
 out vec3 vLocalP;
+out vec3 vWorldPos;
 flat out int vTriId;
 void main() {
   gl_Position = uMVP * vec4(aPos, 1.0);
+  vWorldPos = (uModel * vec4(aPos, 1.0)).xyz;
   vWorldNrm = normalize(uWorldNrm * aNrm);
   vViewNrm = normalize(uViewNrm * vWorldNrm);
   int c = gl_VertexID % 3;
@@ -69,6 +109,7 @@ in vec3 vViewNrm;
 in vec3 vBary;
 in float vLocalH;
 in vec3 vLocalP;
+in vec3 vWorldPos;
 flat in int vTriId;
 uniform sampler2D uMatCap;
 uniform sampler2D uMoldTex;
@@ -79,16 +120,26 @@ uniform int uHasShadow;
 uniform float uDarkBg;
 uniform float uRevealT;   // < 0.0 disables reveal, 0.0..1.0 animates wave-front crystallization
 uniform float uRevealDark;
+uniform int uClipEnabled;
+uniform vec4 uClipPlane;
+uniform float uSelected;
+uniform vec3 uPartTint;
 out vec4 fragColor;
 void main() {
+  if (uClipEnabled == 1 && dot(vWorldPos, uClipPlane.xyz) + uClipPlane.w < 0.0) discard;
+
   float revealGlow = 0.0;
+  float revealCrest = 0.0;
   if (uRevealT >= 0.0) {
     float ripple = 0.016 * sin(vLocalP.x * 0.45 + vLocalH * 18.0) + 0.012 * sin(vLocalP.y * 0.63 + vLocalP.z * 0.33);
     float resolve = 0.24 + 0.50 * vLocalH + ripple;
     float done = smoothstep(resolve - 0.055, resolve + 0.065, uRevealT);
     float dither = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
     if (done < 0.015 || (done < 0.985 && dither > done)) discard;
-    revealGlow = exp(-pow((uRevealT - resolve) / 0.052, 2.0)) * (1.0 - smoothstep(0.86, 1.0, uRevealT));
+    float distFront = uRevealT - resolve;
+    float fadeTail = 1.0 - smoothstep(0.86, 1.0, uRevealT);
+    revealGlow = exp(-pow(distFront / 0.056, 2.0)) * fadeTail;
+    revealCrest = exp(-pow(distFront / 0.018, 2.0)) * fadeTail;
   }
 
   vec3 vn = normalize(vViewNrm);
@@ -114,6 +165,15 @@ void main() {
     col = base * shade + vec3(rim);
   } else if (uMode == 2) {
     col = uDarkBg > 0.5 ? vec3(0.16, 0.19, 0.24) : vec3(0.92, 0.94, 0.97);
+  } else {
+    col *= uPartTint;
+  }
+
+  // Subtle warm-slate architectural section shading on exposed cut interior
+  if (uClipEnabled == 1 && !gl_FrontFacing) {
+    float secShade = 0.52 + 0.48 * clamp(vn.z * 0.78 + 0.24, 0.0, 1.0);
+    vec3 secBase = uDarkBg > 0.5 ? vec3(0.52, 0.48, 0.44) : vec3(0.38, 0.35, 0.33);
+    col = mix(col, secBase * secShade, 0.74);
   }
 
   if (uMode == 1 || uMode == 2 || uMode == 4) {
@@ -125,27 +185,43 @@ void main() {
     col = mix(col, wCol, edge * alpha);
   }
 
-  if (revealGlow > 0.005) {
-    float fres = pow(1.0 - max(abs(vn.z), 0.0), 1.8);
-    vec3 rimCol = uRevealDark > 0.5 ? vec3(0.45, 0.84, 1.0) : vec3(0.26, 0.44, 0.96);
-    col = mix(col, rimCol, clamp(revealGlow * (0.36 + 0.48 * fres), 0.0, 0.85));
+  // Multi-model selection Fresnel rim glow
+  if (uSelected > 0.5) {
+    float selFres = pow(1.0 - max(abs(vn.z), 0.0), 2.35);
+    vec3 selCol = uDarkBg > 0.5 ? vec3(0.42, 0.70, 1.0) : vec3(0.30, 0.27, 0.92);
+    col = mix(col, selCol, clamp(selFres * 0.74 + 0.05, 0.0, 0.82));
+  }
+
+  // Iridescent sparkling energy wave-front crest during crystallization reveal
+  if (revealGlow > 0.004) {
+    float fres = pow(1.0 - max(abs(vn.z), 0.0), 1.65);
+    float iridPhase = vLocalH * 11.0 + uRevealT * 9.0 + dot(vn.xy, vec2(2.4, -1.8));
+    vec3 iridDark  = vec3(0.42, 0.84, 1.0) * 0.55 + (0.5 + 0.5 * cos(iridPhase + vec3(0.0, 1.7, 3.6))) * 0.65;
+    vec3 iridLight = vec3(0.18, 0.42, 0.96) * 0.55 + (0.5 + 0.5 * cos(iridPhase + vec3(0.4, 2.0, 4.1))) * 0.45;
+    vec3 rimCol = uRevealDark > 0.5 ? iridDark : iridLight;
+    float sparkHash = fract(sin(dot(floor(gl_FragCoord.xy * 0.5), vec2(127.1, 311.7)) + floor(uRevealT * 42.0) * 19.19) * 43758.5453);
+    float sparkle = pow(sparkHash, 14.0) * revealCrest * 1.8;
+    float mixAmt = clamp(revealGlow * (0.34 + 0.48 * fres) + revealCrest * 0.42, 0.0, 0.92);
+    col = mix(col, rimCol, mixAmt) + vec3(1.0, 0.96, 0.88) * sparkle * (uRevealDark > 0.5 ? 1.15 : 0.65);
   }
   fragColor = vec4(col, 1.0);
 }`;
 
-const PARTICLE_VS = `#version 300 es
-precision highp float;
-layout(location=0) in vec4 aPosH;    // xyz = local surface pt, w = h in [0..1] (0=top, 1=bottom)
-layout(location=1) in vec4 aSeeds;   // deterministic random seeds s0..s3 in [0..1)
-uniform mat4 uMVP;
-uniform float uT;
-uniform float uRadius;
-uniform float uPointScale;
-uniform float uDarkMode;
-uniform float uTrailFade;
-out vec3 vCol;
-out float vAlpha;
-void main() {
+// Shared GLSL orbital kinematics so point-cloud sparks & comet energy ribbons stay 100% synchronized
+const PARTICLE_MOTION_GLSL = `
+struct ParticleEval {
+  vec3 pos;
+  float resolve;
+  float when;
+  float arrival;
+  float delay;
+  float hot;
+  float giant;
+  float phase;
+  float s4;
+};
+
+ParticleEval evalParticle(vec4 aPosH, vec4 aSeeds, float t, float radius) {
   float h = aPosH.w;
   float s0 = aSeeds.x, s1 = aSeeds.y, s2 = aSeeds.z, s3 = aSeeds.w;
   float s4 = fract(s0 * 17.31 + s2 * 31.73);
@@ -157,8 +233,8 @@ void main() {
   float stream = 2.0943951 * band + 13.0 * h + 0.8 * sin(h * 8.1) + 0.49 * (s2 - 0.5);
   float th = mix(stream, phase, smoothstep(0.69, 0.79, s3));
   float isLocal = step(s4, 0.67);
-  float rad = (0.20 + 0.30 * pow(s1, 1.7)) * uRadius;
-  float scatter = mix(rad, (0.008 + 0.22 * pow(s2, 2.8)) * uRadius, isLocal);
+  float rad = (0.20 + 0.30 * pow(s1, 1.7)) * radius;
+  float scatter = mix(rad, (0.008 + 0.22 * pow(s2, 2.8)) * radius, isLocal);
 
   float ripple = 0.016 * sin(aPosH.x * 0.45 + h * 18.0) + 0.012 * sin(aPosH.y * 0.63 + aPosH.z * 0.33);
   float resolve = 0.24 + 0.50 * h + ripple;
@@ -166,46 +242,87 @@ void main() {
   float tails = pow(s5, 8.0) * 0.16;
   float arrival = min(when + 0.11, mix(0.24 + 0.36 * h + 0.16 * s1, 0.08 + 0.22 * h + 0.14 * s1, isLocal) + tails);
 
-  float w = clamp((arrival - uT) / 0.50, 0.0, 1.0);
+  float w = clamp((arrival - t) / 0.50, 0.0, 1.0);
   float delay = w * w * (1.6 - 0.6 * w);
-  float introSpread = (1.0 - smoothstep(-0.08, 0.32, uT)) * mix(0.03, 0.26 * (0.08 + 0.92 * s2 * s2), isLocal) * uRadius;
+  float introSpread = (1.0 - smoothstep(-0.08, 0.32, t)) * mix(0.03, 0.26 * (0.08 + 0.92 * s2 * s2), isLocal) * radius;
   float amp = delay * scatter + introSpread;
   float yawbias = sin(h * 10.0 + s6 * 14.0) * 0.14;
-  float theta = th + delay * 3.3 - uT * 5.5 + yawbias;
+  float theta = th + delay * 3.3 - t * 5.5 + yawbias;
   float zoff = mix(0.14 * sin(2.0 * theta + 6.0 * h) + 0.16 * (s2 - 0.5), (s0 - 0.5) * 1.45, isLocal);
-  float drift = (s6 - 0.5) * 0.12 * uRadius;
+  float drift = (s6 - 0.5) * 0.12 * radius;
   vec3 pos = aPosH.xyz + vec3(amp * cos(theta), amp * sin(theta), amp * zoff + delay * drift);
-
-  gl_Position = uMVP * vec4(pos, 1.0);
 
   float hot = pow(clamp((s5 - 0.955) / 0.045, 0.0, 1.0), 2.0);
   float giant = pow(clamp((s6 - 0.992) / 0.008, 0.0, 1.0), 2.0);
-  float power = exp(-pow((uT - resolve) / 0.052, 2.0));
-  float glitter = 0.68 + 0.32 * pow(sin(phase + uT * (17.0 + 48.0 * s4)), 4.0);
-  float fadeOut = 1.0 - smoothstep(when - 0.005, when + 0.125, uT);
-  float fadeIn = smoothstep(-0.02, 0.06, uT);
 
-  if (uDarkMode > 0.5) {
-    // Luminous celestial nebula (cyan / sapphire / warm gold / hot spark cores) on dark / night bg
-    vec3 cBlue = mix(vec3(0.14, 0.44, 0.96), vec3(0.45, 0.88, 1.0), s0);
+  ParticleEval pe;
+  pe.pos = pos;
+  pe.resolve = resolve;
+  pe.when = when;
+  pe.arrival = arrival;
+  pe.delay = delay;
+  pe.hot = hot;
+  pe.giant = giant;
+  pe.phase = phase;
+  pe.s4 = s4;
+  return pe;
+}
+
+vec3 evalParticleColor(vec4 aSeeds, float hot, float power, float darkMode) {
+  float s0 = aSeeds.x, s1 = aSeeds.y, s2 = aSeeds.z, s3 = aSeeds.w;
+  if (darkMode > 0.5) {
+    vec3 cBlue = mix(vec3(0.14, 0.46, 0.98), vec3(0.45, 0.90, 1.0), s0);
     vec3 cWarm = mix(vec3(1.0, 0.46, 0.16), vec3(1.0, 0.92, 0.68), s1);
     vec3 tint = mix(cBlue, cWarm, smoothstep(0.32, 0.88, s2));
-    tint = mix(tint, vec3(1.0, 0.82, 0.46), hot * 0.8 + power * 0.35);
-    vCol = tint * (0.95 + power * 0.95 + hot * 0.85);
-    vAlpha = clamp((0.28 + 0.68 * pow(s4, 1.4) + hot * 0.45) * glitter * fadeOut * fadeIn * uTrailFade, 0.0, 1.0);
+    tint = mix(tint, vec3(1.0, 0.85, 0.52), hot * 0.82 + power * 0.35);
+    return tint * (0.95 + power * 1.05 + hot * 0.95);
   } else {
-    // Crisp high-contrast sapphire / indigo / cyan / amber sparks adapted for pure white / light canvas
-    vec3 cIndigo = mix(vec3(0.14, 0.28, 0.88), vec3(0.02, 0.56, 0.84), s0);
-    vec3 cViolet = mix(vec3(0.38, 0.24, 0.86), vec3(0.06, 0.66, 0.78), s1);
-    vec3 cGold   = mix(vec3(0.92, 0.46, 0.06), vec3(0.96, 0.64, 0.12), s0);
+    vec3 cIndigo = mix(vec3(0.14, 0.28, 0.88), vec3(0.02, 0.58, 0.86), s0);
+    vec3 cViolet = mix(vec3(0.40, 0.24, 0.88), vec3(0.06, 0.68, 0.80), s1);
+    vec3 cGold   = mix(vec3(0.94, 0.48, 0.06), vec3(0.98, 0.66, 0.14), s0);
     vec3 tint = mix(cIndigo, cViolet, smoothstep(0.25, 0.75, s2));
-    tint = mix(tint, cGold, smoothstep(0.76, 0.96, s3) * 0.85 + hot * 0.8);
-    vCol = mix(tint, vec3(0.08, 0.32, 0.94), power * 0.35);
-    vAlpha = clamp((0.36 + 0.58 * pow(s4, 1.2) + hot * 0.4 + power * 0.35) * glitter * fadeOut * fadeIn * uTrailFade, 0.0, 0.96);
+    tint = mix(tint, cGold, smoothstep(0.76, 0.96, s3) * 0.85 + hot * 0.82);
+    return mix(tint, vec3(0.08, 0.34, 0.96), power * 0.35);
+  }
+}
+`;
+
+const PARTICLE_VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec4 aPosH;    // xyz = local surface pt, w = h in [0..1] (0=top, 1=bottom)
+layout(location=1) in vec4 aSeeds;   // deterministic random seeds s0..s3 in [0..1)
+uniform mat4 uMVP;
+uniform float uT;
+uniform float uRadius;
+uniform float uPointScale;
+uniform float uDarkMode;
+uniform float uTrailFade;
+uniform float uBloomBoost;
+out vec3 vCol;
+out float vAlpha;
+out float vSpark;
+${PARTICLE_MOTION_GLSL}
+void main() {
+  ParticleEval pe = evalParticle(aPosH, aSeeds, uT, uRadius);
+  gl_Position = uMVP * vec4(pe.pos, 1.0);
+
+  float s6 = fract(aSeeds.z * 13.97 + aSeeds.x * 53.21);
+  float power = exp(-pow((uT - pe.resolve) / 0.052, 2.0));
+  float glitter = 0.68 + 0.32 * pow(sin(pe.phase + uT * (17.0 + 48.0 * pe.s4)), 4.0);
+  float fadeOut = 1.0 - smoothstep(pe.when - 0.005, pe.when + 0.125, uT);
+  float fadeIn = smoothstep(-0.02, 0.06, uT);
+
+  vCol = evalParticleColor(aSeeds, pe.hot, power, uDarkMode) * (1.0 + uBloomBoost * (0.45 + pe.hot * 0.75 + pe.giant * 0.9));
+  vSpark = clamp(pe.hot * 0.95 + pe.giant * 1.45 + power * pe.hot * 0.6, 0.0, 1.5);
+
+  if (uDarkMode > 0.5) {
+    vAlpha = clamp((0.28 + 0.68 * pow(pe.s4, 1.4) + pe.hot * 0.45) * glitter * fadeOut * fadeIn * uTrailFade, 0.0, 1.0);
+  } else {
+    vAlpha = clamp((0.36 + 0.58 * pow(pe.s4, 1.2) + pe.hot * 0.4 + power * 0.35) * glitter * fadeOut * fadeIn * uTrailFade, 0.0, 0.96);
   }
 
-  float baseSz = (1.65 + 2.75 * pow(s6, 2.6) + hot * 3.4 + giant * 5.2) * (1.0 + power * 0.45);
-  gl_PointSize = clamp(baseSz * uPointScale, 1.25, 16.0);
+  float baseSz = (1.55 + 2.65 * pow(s6, 2.6) + pe.hot * 4.2 + pe.giant * 6.4) * (1.0 + power * 0.48);
+  gl_PointSize = clamp(baseSz * uPointScale, 1.25, 22.0);
   if (vAlpha < 0.008) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 
@@ -213,17 +330,183 @@ const PARTICLE_FS = `#version 300 es
 precision highp float;
 in vec3 vCol;
 in float vAlpha;
+in float vSpark;
 uniform float uDarkMode;
 out vec4 fragColor;
 void main() {
   vec2 d = gl_PointCoord * 2.0 - 1.0;
   float r2 = dot(d, d);
-  if (r2 > 1.0) discard;
-  float halo = exp(-r2 * 4.2);
-  float core = exp(-r2 * 14.0);
-  float mask = clamp(halo * 0.68 + core * 0.65, 0.0, 1.0);
-  vec3 c = uDarkMode > 0.5 ? (vCol * (0.85 + core * 0.85)) : mix(vCol, vec3(1.0), core * 0.28);
+  if (r2 > 1.0 && vSpark < 0.08) discard;
+  float halo = exp(-r2 * 4.2) * (1.0 - smoothstep(0.55, 1.0, r2));
+  float core = exp(-r2 * 15.0);
+  // 4-point diamond star diffraction flare for bright hot/giant sparks
+  float flare = (exp(-abs(d.x) * 10.0 - abs(d.y) * 2.8) + exp(-abs(d.y) * 10.0 - abs(d.x) * 2.8))
+    * vSpark * 0.85 * (1.0 - smoothstep(0.65, 1.0, max(abs(d.x), abs(d.y))));
+  float mask = clamp(halo * 0.66 + core * 0.68 + flare, 0.0, 1.0);
+  if (mask < 0.01) discard;
+  vec3 c = uDarkMode > 0.5
+    ? (vCol * (0.85 + core * 0.9 + flare * 0.75))
+    : mix(vCol, vec3(1.0), clamp(core * 0.30 + flare * 0.42, 0.0, 0.75));
   fragColor = vec4(c, vAlpha * mask);
+}`;
+
+const RIBBON_VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec4 aPosH;
+layout(location=1) in vec4 aSeeds;
+layout(location=2) in float aSide; // 0.0 = comet head (uT), 1.0 = comet tail (uT - 0.035)
+uniform mat4 uMVP;
+uniform float uT;
+uniform float uRadius;
+uniform float uDarkMode;
+uniform float uAlphaScale;
+out vec3 vCol;
+out float vAlpha;
+out float vSide;
+${PARTICLE_MOTION_GLSL}
+void main() {
+  float tEval = aSide > 0.5 ? max(-0.04, uT - 0.035) : uT;
+  ParticleEval peHead = evalParticle(aPosH, aSeeds, uT, uRadius);
+  ParticleEval pe = aSide > 0.5 ? evalParticle(aPosH, aSeeds, tEval, uRadius) : peHead;
+
+  gl_Position = uMVP * vec4(pe.pos, 1.0);
+  vSide = aSide;
+
+  float power = exp(-pow((uT - peHead.resolve) / 0.055, 2.0));
+  float inFlight = smoothstep(0.005, 0.09, peHead.delay);
+  float fadeOut = 1.0 - smoothstep(peHead.when - 0.02, peHead.when + 0.08, uT);
+  float fadeIn = smoothstep(-0.01, 0.07, uT);
+
+  vCol = evalParticleColor(aSeeds, peHead.hot, power, uDarkMode) * (uDarkMode > 0.5 ? 1.15 : 1.0);
+  vAlpha = clamp((0.26 + 0.42 * peHead.s4 + peHead.hot * 0.35 + power * 0.28) * inFlight * fadeOut * fadeIn * uAlphaScale, 0.0, 0.92);
+  if (vAlpha < 0.01) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+}`;
+
+const RIBBON_FS = `#version 300 es
+precision highp float;
+in vec3 vCol;
+in float vAlpha;
+in float vSide;
+out vec4 fragColor;
+void main() {
+  float taper = (1.0 - vSide) * (1.0 - vSide * 0.72);
+  float a = vAlpha * taper;
+  if (a < 0.005) discard;
+  fragColor = vec4(vCol * (1.0 + (1.0 - vSide) * 0.35), a);
+}`;
+
+const FULLSCREEN_VS = `#version 300 es
+precision highp float;
+out vec2 vUv;
+void main() {
+  vec2 p = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);
+  vUv = p * 0.5 + 0.5;
+  gl_Position = vec4(p, 0.0, 1.0);
+}`;
+
+const BLOOM_BLUR_FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uTex;
+uniform vec2 uDir;
+out vec4 fragColor;
+void main() {
+  vec3 acc = texture(uTex, vUv).rgb * 0.227027;
+  acc += (texture(uTex, vUv + uDir * 1.25).rgb + texture(uTex, vUv - uDir * 1.25).rgb) * 0.1945946;
+  acc += (texture(uTex, vUv + uDir * 2.50).rgb + texture(uTex, vUv - uDir * 2.50).rgb) * 0.1216216;
+  acc += (texture(uTex, vUv + uDir * 3.75).rgb + texture(uTex, vUv - uDir * 3.75).rgb) * 0.0540540;
+  acc += (texture(uTex, vUv + uDir * 5.00).rgb + texture(uTex, vUv - uDir * 5.00).rgb) * 0.0162162;
+  fragColor = vec4(acc, 1.0);
+}`;
+
+const BLOOM_COMP_FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uBloom1;
+uniform sampler2D uBloom2;
+uniform float uDarkMode;
+out vec4 fragColor;
+void main() {
+  vec3 bloom = texture(uBloom1, vUv).rgb * 0.68 + texture(uBloom2, vUv).rgb * 0.88;
+  if (uDarkMode > 0.5) {
+    // Blended via gl.blendFunc(ONE_MINUS_DST_COLOR, ONE) => exact: plate + (1 - plate) * (1 - exp(-bloom * 0.95))
+    vec3 glow = 1.0 - exp(-bloom * 0.95);
+    fragColor = vec4(glow, 1.0);
+  } else {
+    // Crisp luminous chromatic bloom adapted for pure white / light canvas
+    float lum = max(bloom.r, max(bloom.g, bloom.b));
+    if (lum < 0.002) discard;
+    float a = clamp(1.0 - exp(-lum * 0.78), 0.0, 0.58);
+    vec3 col = bloom / max(lum, 1e-4);
+    fragColor = vec4(col, a);
+  }
+}`;
+
+const GRID_VS = `#version 300 es
+precision highp float;
+uniform mat4 uMVP;
+uniform vec2 uCenterXY;
+uniform float uRadius;
+out vec3 vWorldPos;
+void main() {
+  vec2 q;
+  if (gl_VertexID == 0) q = vec2(-1.0, -1.0);
+  else if (gl_VertexID == 1) q = vec2( 1.0, -1.0);
+  else if (gl_VertexID == 2) q = vec2( 1.0,  1.0);
+  else if (gl_VertexID == 3) q = vec2(-1.0, -1.0);
+  else if (gl_VertexID == 4) q = vec2( 1.0,  1.0);
+  else q = vec2(-1.0,  1.0);
+  vec3 wp = vec3(uCenterXY + q * uRadius, 0.0);
+  vWorldPos = wp;
+  gl_Position = uMVP * vec4(wp, 1.0);
+}`;
+
+const GRID_FS = `#version 300 es
+precision highp float;
+in vec3 vWorldPos;
+uniform vec2 uCenterXY;
+uniform float uRadius;
+uniform float uGridStep;
+uniform float uDarkBg;
+uniform vec3 uEyePos;
+out vec4 fragColor;
+void main() {
+  vec2 coord = vWorldPos.xy / uGridStep;
+  vec2 deriv = fwidth(coord);
+  vec2 g1 = abs(fract(coord - 0.5) - 0.5) / max(deriv, vec2(1e-5));
+  float minorLine = 1.0 - min(min(g1.x, g1.y), 1.0);
+
+  vec2 coord10 = vWorldPos.xy / (uGridStep * 10.0);
+  vec2 deriv10 = fwidth(coord10);
+  vec2 g10 = abs(fract(coord10 - 0.5) - 0.5) / max(deriv10, vec2(1e-5));
+  float majorLine = 1.0 - min(min(g10.x, g10.y), 1.0);
+
+  // World X (red along y=0) & Y (green along x=0) axes
+  float axX = 1.0 - clamp(abs(vWorldPos.y) / max(fwidth(vWorldPos.y) * 1.45, 1e-5), 0.0, 1.0);
+  float axY = 1.0 - clamp(abs(vWorldPos.x) / max(fwidth(vWorldPos.x) * 1.45, 1e-5), 0.0, 1.0);
+
+  float d = length(vWorldPos.xy - uCenterXY) / max(uRadius, 1e-4);
+  float radFade = 1.0 - smoothstep(0.18, 0.96, d);
+  vec3 viewVec = normalize(uEyePos - vWorldPos);
+  float angleFade = smoothstep(0.015, 0.16, abs(viewVec.z));
+  float fade = radFade * angleFade;
+
+  vec3 minorCol = uDarkBg > 0.5 ? vec3(0.45, 0.50, 0.62) : vec3(0.54, 0.59, 0.68);
+  vec3 majorCol = uDarkBg > 0.5 ? vec3(0.62, 0.68, 0.80) : vec3(0.32, 0.37, 0.46);
+  vec3 xCol     = uDarkBg > 0.5 ? vec3(0.95, 0.35, 0.35) : vec3(0.86, 0.24, 0.24);
+  vec3 yCol     = uDarkBg > 0.5 ? vec3(0.28, 0.86, 0.46) : vec3(0.14, 0.68, 0.32);
+
+  float aMinor = minorLine * (uDarkBg > 0.5 ? 0.20 : 0.24);
+  float aMajor = majorLine * (uDarkBg > 0.5 ? 0.40 : 0.44);
+  vec3 col = mix(minorCol, majorCol, step(aMinor, aMajor));
+  float alpha = max(aMinor, aMajor);
+
+  if (axX > 0.01) { col = mix(col, xCol, axX); alpha = max(alpha, axX * 0.78); }
+  if (axY > 0.01) { col = mix(col, yCol, axY); alpha = max(alpha, axY * 0.78); }
+
+  alpha *= fade;
+  if (alpha < 0.004) discard;
+  fragColor = vec4(col, alpha);
 }`;
 
 const LINE_VS = `#version 300 es
@@ -400,17 +683,27 @@ export class Viewer3D {
     this.gl = canvas.getContext('webgl2', { antialias: true, alpha: true, premultipliedAlpha: false, preserveDrawingBuffer: false });
     if (!this.gl) throw new Error('WebView2 未启用 WebGL2');
 
-    this.assets = new Map(); // assetId -> { vao, vbo, meta, vertexCount, moldTex, shadowReady }
+    // Event-driven on-demand rendering state (0% idle CPU/GPU)
+    this._dirty = false;
+    this._rafId = 0;
+    this._lastFrameTs = 0;
+    this._glReady = false;
+    this._lastHudHtml = null;
+
+    this.assets = new Map(); // assetId -> { vao, vbo, ptVao, ptVbo, ptCount, ribbonVao, ribbonVbo, ribbonVertCount, radius, meta, vertexCount, moldTex, shadowReady }
     this.layers = [];        // [{ id, assetId, name, path, visible, pos:[0,0,0], rot:[0,0,0], scale:1, collectionId:null }]
     this.collections = [];   // [{ id, name, expanded: true }]
     this.selectedLayerId = null;
     this.selectedLayerIds = new Set();
     this.selectedCollectionId = null;
     this.comparePair = null; // { origLayerId, decLayerId, showing: 'orig' | 'dec' }
+    this.compareSplit = false;
+    this.compareSplitX = 0.5;
     this._seq = 1;
     this._undoStack = [];
     this._redoStack = [];
     this._maxHistory = 80;
+    this._isolateSaved = null; // Map<layerId, boolean> when isolated
 
     this.displayMode = 'matcap';
     this.bgMode = 'white'; // DEFAULT PURE WHITE!
@@ -420,39 +713,199 @@ export class Viewer3D {
     this.draftDeg = 1.5;
     this.shadowUndercut = false;
     this.showBbox = true;
+    this.showAxisOrb = true;
+    this.showFloorGrid = false;
+    this.randomPartColor = false;
+    this.clip = { enabled: false, axis: 'z', ratio: 0.5, flip: false };
     this.unitScale = 1.0;
     this.unitLabel = 'mm';
     this.measureMode = false;
     this.pendingPt = null;
     this.measurements = [];
-    this.modalOp = null; // { kind:'grab'|'rotate'|'scale', axis:null|'x'|'y'|'z', startX, startY, orig:{pos,rot,scale}, layerId }
+    this.modalOp = null;
     this.activeTool = 'select'; // 'select' | 'move' | 'rotate' | 'scale' | 'transform'
-    this.gizmoHover = null;     // handle id e.g. 'move_x', 'rot_z', 'scale_uniform'
+    this.gizmoHover = null;
     this.gizmoDrag = null;
     this._gizmoCache = null;
     this._autoOrthoSaved = null; // Blender Auto-Perspective memory when Alt-snapping to cardinal view
 
     this.cam = { target: [0,0,0], yaw: -Math.PI / 4, pitch: ISO_PITCH, dist: 120, ortho: false };
+    this._hasFittedOnce = false; // Camera persistence: auto-fit only on very first load in session!
     this.glide = null;
     this.drag = null;
-    this.dirty = true;
+
+    // Smooth Damped Camera Inertia & Zoom-to-Mouse
+    this.cameraInertia = true;
+    this.zoomToMouse = true;
+    this._vel = { yaw: 0, pitch: 0, dist: 0, tx: 0, ty: 0, tz: 0 };
+    this._dragVel = null;
+
+    // 360° Turntable Auto-Spin
+    this.turntableActive = false;
 
     // Point-Cloud Assembly Reveal FX settings & per-layer animation states
     this.pointCloudEnabled = true;
     this.pointCloudStyle = 'adaptive'; // 'adaptive' | 'night'
     this.pointCloudSpeed = 'standard'; // 'fast' | 'standard' | 'cinematic'
+    this.pointCloudOrbit = true;
     this.layerReveal = new Map();      // layerId -> { t0, dur, kind: 'load'|'replace'|'duplicate' }
+    this._introOrbit = null;           // gentle intro orbit sweep during load/replace reveal
+    this._bloom = null;                // 2-level offscreen HDR Gaussian Bloom FBO bundle
+
+    // Interactive Top-Right Axis Orb SVG overlay
+    this._orbEl = null;
+    this._orbHoverId = null;
+    this._lastOrbKey = '';
+
+    // Cached tiny 2D canvas for 96x96 thumbnail extraction
+    this._thumbCanvas = null;
 
     this._initGL();
+    this._initAxisOrb();
     this._bindInput();
+
     // Instant ResizeObserver fix: ZERO stretching when maximizing or resizing window!
+    this._onWindowResize = () => { if (this.resize()) this.render(); };
     this._ro = new ResizeObserver(() => {
       if (this.resize()) this.render();
     });
     this._ro.observe(this.canvas);
-    window.addEventListener('resize', () => { if (this.resize()) this.render(); });
-    this._loop();
+    window.addEventListener('resize', this._onWindowResize);
+
+    this._glReady = true;
+    this.dirty = true;
   }
+
+  // ===== True Event-Driven On-Demand Rendering =====
+
+  get dirty() { return this._dirty; }
+  set dirty(v) {
+    this._dirty = !!v;
+    if (this._dirty && this._glReady) this._scheduleFrame();
+  }
+
+  setDirty() { this.dirty = true; }
+  requestRender() { this.dirty = true; }
+
+  _hasInertia() {
+    const v = this._vel;
+    const tEps = Math.max(1e-4, this.cam.dist * 1e-5);
+    return Math.abs(v.yaw) > 1e-4
+      || Math.abs(v.pitch) > 1e-4
+      || Math.abs(v.dist) > 1e-4
+      || Math.abs(v.tx) > tEps
+      || Math.abs(v.ty) > tEps
+      || Math.abs(v.tz) > tEps;
+  }
+
+  _resetInertia() {
+    const v = this._vel;
+    v.yaw = 0; v.pitch = 0; v.dist = 0;
+    v.tx = 0; v.ty = 0; v.tz = 0;
+    this._dragVel = null;
+  }
+
+  _hasActiveAnimation() {
+    return !!this.glide
+      || (this.cameraInertia && this._hasInertia())
+      || !!this.turntableActive
+      || this.layerReveal.size > 0
+      || !!this._introOrbit;
+  }
+
+  _scheduleFrame() {
+    if (this._rafId || !this._glReady) return;
+    if (!this._dirty && !this._hasActiveAnimation()) return;
+    this._rafId = requestAnimationFrame((ts) => this._onFrame(ts));
+  }
+
+  _stepInertia(dt) {
+    const v = this._vel;
+    const decay = Math.exp(-dt * 11);
+    const tEps = Math.max(1e-4, this.cam.dist * 1e-5);
+    let moved = false;
+
+    if (Math.abs(v.yaw) > 1e-4) { this.cam.yaw += v.yaw * dt; moved = true; }
+    if (Math.abs(v.pitch) > 1e-4) {
+      this.cam.pitch = Math.max(-1.565, Math.min(1.565, this.cam.pitch + v.pitch * dt));
+      moved = true;
+    }
+    if (Math.abs(v.dist) > 1e-4) {
+      this.cam.dist = Math.max(0.1, Math.min(1e6, this.cam.dist * Math.exp(v.dist * dt)));
+      moved = true;
+    }
+    if (Math.abs(v.tx) > tEps || Math.abs(v.ty) > tEps || Math.abs(v.tz) > tEps) {
+      this.cam.target[0] += v.tx * dt;
+      this.cam.target[1] += v.ty * dt;
+      this.cam.target[2] += v.tz * dt;
+      moved = true;
+    }
+
+    v.yaw *= decay; v.pitch *= decay; v.dist *= decay;
+    v.tx *= decay; v.ty *= decay; v.tz *= decay;
+    if (Math.abs(v.yaw) <= 1e-4) v.yaw = 0;
+    if (Math.abs(v.pitch) <= 1e-4) v.pitch = 0;
+    if (Math.abs(v.dist) <= 1e-4) v.dist = 0;
+    if (Math.abs(v.tx) <= tEps) v.tx = 0;
+    if (Math.abs(v.ty) <= tEps) v.ty = 0;
+    if (Math.abs(v.tz) <= tEps) v.tz = 0;
+    return moved;
+  }
+
+  _onFrame(ts) {
+    this._rafId = 0;
+    const dt = this._lastFrameTs ? Math.min(0.05, Math.max(0.001, (ts - this._lastFrameTs) / 1000)) : 0.016;
+    this._lastFrameTs = ts;
+
+    if (this.glide) {
+      const t = Math.min(1, (performance.now() - this.glide.t0) / this.glide.dur);
+      const e = 1 - Math.pow(1 - t, 3);
+      const { from, to } = this.glide;
+      this.cam.target = from.target.map((v, i) => v + (to.target[i] - v) * e);
+      const dy = ((to.yaw - from.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+      this.cam.yaw = from.yaw + dy * e;
+      this.cam.pitch = from.pitch + (to.pitch - from.pitch) * e;
+      this.cam.dist = from.dist + (to.dist - from.dist) * e;
+      if (t >= 1) this.glide = null;
+      this._dirty = true;
+    }
+
+    if (this._introOrbit) {
+      const io = this._introOrbit;
+      const u = Math.min(1, (performance.now() - io.t0) / io.dur);
+      const ease = 1 - Math.pow(1 - u, 3);
+      const dEase = ease - io.prevEase;
+      io.prevEase = ease;
+      this.cam.yaw += io.totalYaw * dEase;
+      this.cam.dist = io.startDist + (io.endDist - io.startDist) * ease;
+      if (u >= 1) this._introOrbit = null;
+      this._dirty = true;
+    }
+
+    if (this.cameraInertia && this._hasInertia()) {
+      if (this._stepInertia(dt)) this._dirty = true;
+    }
+
+    if (this.turntableActive) {
+      this.cam.yaw += 0.55 * dt;
+      this._dirty = true;
+    }
+
+    if (this.layerReveal.size > 0) this._dirty = true;
+
+    if (this._dirty) {
+      this._dirty = false;
+      this.render();
+    }
+
+    if (this._dirty || this._hasActiveAnimation()) {
+      this._scheduleFrame();
+    } else {
+      this._lastFrameTs = 0;
+    }
+  }
+
+  // ===== WebGL2 Shaders, Buffers & 2-Level HDR Bloom FBOs =====
 
   _compile(vsSrc, fsSrc) {
     const gl = this.gl;
@@ -462,20 +915,46 @@ export class Viewer3D {
       return sh;
     };
     const p = gl.createProgram();
-    gl.attachShader(p, mk(gl.VERTEX_SHADER, vsSrc));
-    gl.attachShader(p, mk(gl.FRAGMENT_SHADER, fsSrc));
+    const vs = mk(gl.VERTEX_SHADER, vsSrc);
+    const fs = mk(gl.FRAGMENT_SHADER, fsSrc);
+    gl.attachShader(p, vs);
+    gl.attachShader(p, fs);
     gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
     return p;
   }
 
   _initGL() {
     const gl = this.gl;
+    this._hasFloatBloom = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
+
     this.meshProg = this._compile(MESH_VS, MESH_FS);
     this.lineProg = this._compile(LINE_VS, LINE_FS);
     this.ptProg = this._compile(PARTICLE_VS, PARTICLE_FS);
-    this.uM = Object.fromEntries(['uMVP','uWorldNrm','uViewNrm','uMatCap','uMoldTex','uMode','uPullDir','uSinDraft','uHasShadow','uDarkBg','uRevealZ','uRevealT','uRevealDark'].map((n) => [n, gl.getUniformLocation(this.meshProg, n)]));
+    this.ribbonProg = this._compile(RIBBON_VS, RIBBON_FS);
+    this.blurProg = this._compile(FULLSCREEN_VS, BLOOM_BLUR_FS);
+    this.compProg = this._compile(FULLSCREEN_VS, BLOOM_COMP_FS);
+    this.gridProg = this._compile(GRID_VS, GRID_FS);
+
+    this.uM = Object.fromEntries([
+      'uMVP','uModel','uWorldNrm','uViewNrm','uMatCap','uMoldTex','uMode','uPullDir',
+      'uSinDraft','uHasShadow','uDarkBg','uRevealZ','uRevealT','uRevealDark',
+      'uClipEnabled','uClipPlane','uSelected','uPartTint',
+    ].map((n) => [n, gl.getUniformLocation(this.meshProg, n)]));
     this.uL = { uMVP: gl.getUniformLocation(this.lineProg, 'uMVP') };
-    this.uP = Object.fromEntries(['uMVP','uT','uRadius','uPointScale','uDarkMode','uTrailFade'].map((n) => [n, gl.getUniformLocation(this.ptProg, n)]));
+    this.uP = Object.fromEntries(['uMVP','uT','uRadius','uPointScale','uDarkMode','uTrailFade','uBloomBoost'].map((n) => [n, gl.getUniformLocation(this.ptProg, n)]));
+    this.uR = Object.fromEntries(['uMVP','uT','uRadius','uDarkMode','uAlphaScale'].map((n) => [n, gl.getUniformLocation(this.ribbonProg, n)]));
+    this.uBlur = { uTex: gl.getUniformLocation(this.blurProg, 'uTex'), uDir: gl.getUniformLocation(this.blurProg, 'uDir') };
+    this.uComp = {
+      uBloom1: gl.getUniformLocation(this.compProg, 'uBloom1'),
+      uBloom2: gl.getUniformLocation(this.compProg, 'uBloom2'),
+      uDarkMode: gl.getUniformLocation(this.compProg, 'uDarkMode'),
+    };
+    this.uGrid = Object.fromEntries(['uMVP','uCenterXY','uRadius','uGridStep','uDarkBg','uEyePos'].map((n) => [n, gl.getUniformLocation(this.gridProg, n)]));
+
+    this.emptyVao = gl.createVertexArray();
 
     this.lineVao = gl.createVertexArray();
     this.lineVbo = gl.createBuffer();
@@ -496,6 +975,56 @@ export class Viewer3D {
     this.matcapTex = gl.createTexture();
     this._uploadProceduralClayMatCap();
     this.dummyMoldTex = this._makeR8Tex(new Uint8Array([0]), 1, 1);
+  }
+
+  _disposeBloomFbos() {
+    if (!this._bloom) return;
+    const gl = this.gl;
+    const b = this._bloom;
+    for (const pair of [b.l1a, b.l1b, b.l2a, b.l2b]) {
+      if (pair.fbo) gl.deleteFramebuffer(pair.fbo);
+      if (pair.tex) gl.deleteTexture(pair.tex);
+    }
+    this._bloom = null;
+  }
+
+  _ensureBloomFbos(w, h) {
+    const w1 = Math.max(2, w >> 1), h1 = Math.max(2, h >> 1);
+    const w2 = Math.max(2, w >> 2), h2 = Math.max(2, h >> 2);
+    if (this._bloom && this._bloom.w1 === w1 && this._bloom.h1 === h1) return this._bloom;
+    this._disposeBloomFbos();
+    const gl = this.gl;
+    const intFmt = this._hasFloatBloom ? gl.RGBA16F : gl.RGBA8;
+    const type = this._hasFloatBloom ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE;
+    const mkTarget = (tw, th) => {
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, intFmt, tw, th, 0, gl.RGBA, type, null);
+      const fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      return { fbo, tex, w: tw, h: th };
+    };
+    const l1a = mkTarget(w1, h1), l1b = mkTarget(w1, h1);
+    const l2a = mkTarget(w2, h2), l2b = mkTarget(w2, h2);
+    const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    if (status !== gl.FRAMEBUFFER_COMPLETE) {
+      this._bloom = { w1, h1, w2, h2, l1a, l1b, l2a, l2b };
+      this._disposeBloomFbos();
+      if (this._hasFloatBloom) {
+        this._hasFloatBloom = false;
+        return this._ensureBloomFbos(w, h);
+      }
+      return null;
+    }
+    this._bloom = { w1, h1, w2, h2, l1a, l1b, l2a, l2b };
+    return this._bloom;
   }
 
   _makeR8Tex(data, w, h) {
@@ -553,36 +1082,134 @@ export class Viewer3D {
     this.dirty = true;
   }
 
-  setPointCloudOptions({ enabled, style, speed } = {}) {
+  setPointCloudOptions({ enabled, style, speed, orbit } = {}) {
     if (typeof enabled === 'boolean') this.pointCloudEnabled = enabled;
     if (style === 'adaptive' || style === 'night') this.pointCloudStyle = style;
     if (['fast', 'standard', 'cinematic'].includes(speed)) this.pointCloudSpeed = speed;
-    if (!this.pointCloudEnabled && this.layerReveal.size > 0) {
-      this.layerReveal.clear();
+    if (typeof orbit === 'boolean') this.pointCloudOrbit = orbit;
+    if (!this.pointCloudEnabled) {
+      if (this.layerReveal.size > 0) this.layerReveal.clear();
+      this._introOrbit = null;
       this.dirty = true;
     }
+  }
+
+  setInteractionOptions({ inertia, zoomToMouse } = {}) {
+    if (typeof inertia === 'boolean') {
+      this.cameraInertia = inertia;
+      if (!inertia) this._resetInertia();
+    }
+    if (typeof zoomToMouse === 'boolean') this.zoomToMouse = zoomToMouse;
+  }
+
+  setShowAxisOrb(on) {
+    this.showAxisOrb = !!on;
+    if (this._orbEl) this._orbEl.style.display = this.showAxisOrb ? 'block' : 'none';
+    this.dirty = true;
+  }
+
+  setClipPlane(opts = {}) {
+    if (typeof opts.enabled === 'boolean') this.clip.enabled = opts.enabled;
+    if (opts.axis === 'x' || opts.axis === 'y' || opts.axis === 'z') this.clip.axis = opts.axis;
+    if (typeof opts.ratio === 'number' && Number.isFinite(opts.ratio)) {
+      this.clip.ratio = Math.max(0, Math.min(1, opts.ratio));
+    }
+    if (typeof opts.flip === 'boolean') this.clip.flip = opts.flip;
+    this.dirty = true;
+  }
+
+  setShowFloorGrid(on) {
+    this.showFloorGrid = !!on;
+    this.dirty = true;
+  }
+
+  setRandomPartColor(on) {
+    this.randomPartColor = !!on;
+    this.dirty = true;
+  }
+
+  setCompareSplit(enabled, x) {
+    if (typeof enabled === 'boolean') this.compareSplit = enabled;
+    if (typeof x === 'number' && Number.isFinite(x)) this.compareSplitX = Math.max(0.02, Math.min(0.98, x));
+    this.dirty = true;
+  }
+
+  setTurntable(on) {
+    const next = !!on;
+    if (this.turntableActive === next) return this.turntableActive;
+    this.turntableActive = next;
+    if (next) {
+      this.glide = null;
+      this._introOrbit = null;
+      this._resetInertia();
+      this._scheduleFrame();
+    }
+    this.cb.onTurntableChange?.(next);
+    return next;
+  }
+
+  toggleTurntable() {
+    return this.setTurntable(!this.turntableActive);
   }
 
   _triggerLayerReveal(layerId, kind = 'load') {
     if (!this.pointCloudEnabled || !layerId) return;
     const durMap = {
-      fast:      { load: 720,  replace: 720,  duplicate: 520 },
-      standard:  { load: 1200, replace: 1200, duplicate: 760 },
-      cinematic: { load: 1900, replace: 1900, duplicate: 1120 },
+      fast:      { load: 760,  replace: 760,  duplicate: 520 },
+      standard:  { load: 1280, replace: 1280, duplicate: 760 },
+      cinematic: { load: 1960, replace: 1960, duplicate: 1120 },
     };
     const preset = durMap[this.pointCloudSpeed] || durMap.standard;
     const dur = preset[kind] || preset.load;
-    this.layerReveal.set(layerId, { t0: performance.now(), dur, kind });
+    const now = performance.now();
+    this.layerReveal.set(layerId, { t0: now, dur, kind });
+
+    // Gentle optional intro orbit sweep (~24° yaw + subtle zoom settle) on 'load' / 'replace'
+    if ((kind === 'load' || kind === 'replace') && this.pointCloudOrbit && !this.drag && !this.gizmoDrag && !this.turntableActive) {
+      const endDist = this.cam.dist;
+      const startDist = endDist * 1.045;
+      this.cam.dist = startDist;
+      this._introOrbit = {
+        t0: now,
+        dur,
+        totalYaw: 24 * Math.PI / 180,
+        prevEase: 0,
+        startDist,
+        endDist,
+      };
+    }
     this.dirty = true;
   }
 
-  /** Deterministically sample 18k..42k surface points (barycentric on low-poly, uniform stride on high-poly) for instant GPU particle reveal. */
+  /**
+   * Area-Weighted Triangle CDF Sampling + Velocity-Aligned 3D Comet Energy Ribbons:
+   * - Samples 32k..96k points uniformly by surface area via Golden-Ratio CDF binary search so both flat CAD
+   *   plates and dense organic sculpts receive silky-uniform stardust (and every prefix covers the entire mesh!).
+   * - Builds secondary ribbon buffer (up to 12,000 hero particles x 2 verts) for sweeping 3D orbital trails.
+   */
   _buildParticleBuffer(floats, meta) {
     const gl = this.gl;
     const triCount = Math.max(1, meta.triCount | 0);
-    const targetPts = Math.min(42000, Math.max(16000, Math.min(triCount * 3, 38000)));
+    const targetPts = Math.min(96000, Math.max(32000, Math.min(triCount * 3, 90000)));
     const data = new Float32Array(targetPts * 8);
     const zMin = meta.bboxMin[2], zSpan = Math.max(1e-4, meta.bboxMax[2] - zMin);
+
+    // 1. Build cumulative triangle area CDF
+    const cdf = new Float64Array(triCount);
+    let totalArea = 0;
+    for (let t = 0; t < triCount; t++) {
+      const b = t * 18;
+      const ax = floats[b], ay = floats[b + 1], az = floats[b + 2];
+      const e1x = floats[b + 6] - ax, e1y = floats[b + 7] - ay, e1z = floats[b + 8] - az;
+      const e2x = floats[b + 12] - ax, e2y = floats[b + 13] - ay, e2z = floats[b + 14] - az;
+      const cx = e1y * e2z - e1z * e2y;
+      const cy = e1z * e2x - e1x * e2z;
+      const cz = e1x * e2y - e1y * e2x;
+      totalArea += 0.5 * Math.hypot(cx, cy, cz);
+      cdf[t] = totalArea;
+    }
+    const useCdf = totalArea > 1e-12;
+
     let seed = (triCount * 2654435761) >>> 0;
     const rand = () => {
       seed = (seed + 0x6D2B79F5) >>> 0;
@@ -590,9 +1217,26 @@ export class Viewer3D {
       t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
-    const stride = triCount / targetPts;
+
+    const phi = 0.6180339887498949;
+    let q = rand();
     for (let i = 0; i < targetPts; i++) {
-      const triIdx = Math.min(triCount - 1, Math.floor((i + rand() * 0.99) * stride));
+      q += phi;
+      if (q >= 1.0) q -= 1.0;
+
+      let triIdx;
+      if (useCdf) {
+        const target = q * totalArea;
+        let lo = 0, hi = triCount - 1;
+        while (lo < hi) {
+          const mid = (lo + hi) >>> 1;
+          if (cdf[mid] < target) lo = mid + 1; else hi = mid;
+        }
+        triIdx = lo;
+      } else {
+        triIdx = Math.min(triCount - 1, Math.floor(q * triCount));
+      }
+
       const base = triIdx * 18; // 3 verts * 6 floats (pos + nrm)
       let r1 = rand(), r2 = rand();
       if (r1 + r2 > 1.0) { r1 = 1.0 - r1; r2 = 1.0 - r2; }
@@ -605,6 +1249,7 @@ export class Viewer3D {
       data[o] = px; data[o + 1] = py; data[o + 2] = pz; data[o + 3] = h;
       data[o + 4] = rand(); data[o + 5] = rand(); data[o + 6] = rand(); data[o + 7] = rand();
     }
+
     const ptVao = gl.createVertexArray(), ptVbo = gl.createBuffer();
     gl.bindVertexArray(ptVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, ptVbo);
@@ -612,10 +1257,47 @@ export class Viewer3D {
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 32, 0);
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 16);
     gl.bindVertexArray(null);
-    return { ptVao, ptVbo, ptCount: targetPts };
+
+    // 2. Build secondary 3D comet energy ribbon buffer (up to 12,000 hero particles x 2 vertices)
+    const heroCount = Math.min(12000, targetPts);
+    const ribbonData = new Float32Array(heroCount * 2 * 9);
+    for (let i = 0; i < heroCount; i++) {
+      const s = i * 8;
+      const d0 = i * 18;
+      const d1 = d0 + 9;
+      for (let k = 0; k < 8; k++) {
+        const val = data[s + k];
+        ribbonData[d0 + k] = val;
+        ribbonData[d1 + k] = val;
+      }
+      ribbonData[d0 + 8] = 0.0; // head
+      ribbonData[d1 + 8] = 1.0; // tail
+    }
+    const ribbonVao = gl.createVertexArray(), ribbonVbo = gl.createBuffer();
+    gl.bindVertexArray(ribbonVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, ribbonVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, ribbonData, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 36, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 36, 16);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 36, 32);
+    gl.bindVertexArray(null);
+
+    return { ptVao, ptVbo, ptCount: targetPts, ribbonVao, ribbonVbo, ribbonVertCount: heroCount * 2 };
   }
 
-  _uploadPackedAsset(assetId, arrayBuf) {
+  _deleteAssetGpu(a) {
+    if (!a) return;
+    const gl = this.gl;
+    if (a.vbo) gl.deleteBuffer(a.vbo);
+    if (a.vao) gl.deleteVertexArray(a.vao);
+    if (a.ptVbo) gl.deleteBuffer(a.ptVbo);
+    if (a.ptVao) gl.deleteVertexArray(a.ptVao);
+    if (a.ribbonVbo) gl.deleteBuffer(a.ribbonVbo);
+    if (a.ribbonVao) gl.deleteVertexArray(a.ribbonVao);
+    if (a.moldTex) gl.deleteTexture(a.moldTex);
+  }
+
+  _uploadPackedAsset(assetId, arrayBuf, { skipParticles = false } = {}) {
     const dv = new DataView(arrayBuf);
     const metaLen = dv.getUint32(0, true);
     const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(arrayBuf, 4, metaLen)));
@@ -624,11 +1306,7 @@ export class Viewer3D {
 
     const gl = this.gl;
     if (this.assets.has(assetId)) {
-      const old = this.assets.get(assetId);
-      gl.deleteBuffer(old.vbo); gl.deleteVertexArray(old.vao);
-      if (old.ptVbo) gl.deleteBuffer(old.ptVbo);
-      if (old.ptVao) gl.deleteVertexArray(old.ptVao);
-      if (old.moldTex) gl.deleteTexture(old.moldTex);
+      this._deleteAssetGpu(this.assets.get(assetId));
     }
     const vao = gl.createVertexArray(), vbo = gl.createBuffer();
     gl.bindVertexArray(vao);
@@ -638,17 +1316,24 @@ export class Viewer3D {
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
     gl.bindVertexArray(null);
 
-    const { ptVao, ptVbo, ptCount } = this._buildParticleBuffer(floats, meta);
+    const fx = skipParticles
+      ? { ptVao: null, ptVbo: null, ptCount: 0, ribbonVao: null, ribbonVbo: null, ribbonVertCount: 0 }
+      : this._buildParticleBuffer(floats, meta);
     const radius = Math.max(1e-3, Math.hypot(
       meta.bboxMax[0] - meta.bboxMin[0],
       meta.bboxMax[1] - meta.bboxMin[1],
       meta.bboxMax[2] - meta.bboxMin[2],
     ) * 0.5);
-    this.assets.set(assetId, { vao, vbo, ptVao, ptVbo, ptCount, radius, meta, vertexCount: meta.triCount * 3, moldTex: null, shadowReady: false });
+    this.assets.set(assetId, {
+      vao, vbo,
+      ptVao: fx.ptVao, ptVbo: fx.ptVbo, ptCount: fx.ptCount,
+      ribbonVao: fx.ribbonVao, ribbonVbo: fx.ribbonVbo, ribbonVertCount: fx.ribbonVertCount,
+      radius, meta, vertexCount: meta.triCount * 3, moldTex: null, shadowReady: false,
+    });
     return meta;
   }
 
-  async _loadAssetFromDisk(path, blenderPath) {
+  async _loadAssetFromDisk(path, blenderPath, { skipParticles = false } = {}) {
     const assetId = `asset_${this._seq++}`;
     const ext = path.split('.').pop()?.toLowerCase() || '';
     let meta;
@@ -670,10 +1355,10 @@ export class Viewer3D {
       const fname = path.split(/[\\/]/).pop() || 'cad_model';
       const packed = packBinaryMeta({ assetId, name: fname, format: ext.toUpperCase(), fileBytes: rawBuf.byteLength }, new Uint8Array(flatPos.buffer));
       const resp = await invoke('register_viewer_raw_mesh', packed);
-      meta = this._uploadPackedAsset(assetId, resp);
+      meta = this._uploadPackedAsset(assetId, resp, { skipParticles });
     } else {
       const resp = await invoke('load_viewer_mesh', { assetId, path, blenderPath: blenderPath || '' });
-      meta = this._uploadPackedAsset(assetId, resp);
+      meta = this._uploadPackedAsset(assetId, resp, { skipParticles });
     }
     return { assetId, meta };
   }
@@ -721,14 +1406,9 @@ export class Viewer3D {
     for (const snap of this._redoStack) {
       for (const l of snap.layers) referenced.add(l.assetId);
     }
-    const gl = this.gl;
     for (const [id, a] of [...this.assets.entries()]) {
       if (!referenced.has(id)) {
-        gl.deleteBuffer(a.vbo);
-        gl.deleteVertexArray(a.vao);
-        if (a.ptVbo) gl.deleteBuffer(a.ptVbo);
-        if (a.ptVao) gl.deleteVertexArray(a.ptVao);
-        if (a.moldTex) gl.deleteTexture(a.moldTex);
+        this._deleteAssetGpu(a);
         this.assets.delete(id);
         invoke('remove_viewer_asset', { assetId: id }).catch(() => {});
       }
@@ -792,8 +1472,10 @@ export class Viewer3D {
       this.selectedLayerId = rem[rem.length - 1];
     }
     this.comparePair = snap.comparePair ? { ...snap.comparePair } : null;
+    if (!this.comparePair) this.compareSplit = false;
     this.measurements = snap.measurements.map((m) => ({ a: [...m.a], b: [...m.b] }));
     this.pendingPt = snap.pendingPt ? [...snap.pendingPt] : null;
+    this._isolateSaved = null;
     this.dirty = true;
     if (this.moldActive && this.shadowUndercut && this.getSelectedLayer()) this.refreshMoldCheck();
     this.cb.onMeasureChange?.(this.measurements);
@@ -836,7 +1518,7 @@ export class Viewer3D {
     return true;
   }
 
-  // ===== Scene, Layers & Collections =====
+  // ===== Scene, Layers, Selection & Collections =====
 
   _pruneEmptyCollections() {
     const used = new Set();
@@ -853,10 +1535,13 @@ export class Viewer3D {
     this.layers = [];
     this.collections = [];
     this.layerReveal.clear();
+    this._introOrbit = null;
     this.selectedLayerId = null;
     this.selectedLayerIds.clear();
     this.selectedCollectionId = null;
     this.comparePair = null;
+    this.compareSplit = false;
+    this._isolateSaved = null;
     this.measurements = [];
     this.pendingPt = null;
     if (this.modalOp) { this.modalOp = null; this.cb.onModalOpChange?.(null); }
@@ -875,10 +1560,13 @@ export class Viewer3D {
       this.layers = [];
       this.collections = [];
       this.layerReveal.clear();
+      this._introOrbit = null;
       this.selectedLayerId = null;
       this.selectedLayerIds.clear();
       this.selectedCollectionId = null;
       this.comparePair = null;
+      this.compareSplit = false;
+      this._isolateSaved = null;
       this.measurements = [];
       this.pendingPt = null;
       if (this.modalOp) { this.modalOp = null; this.cb.onModalOpChange?.(null); }
@@ -899,7 +1587,11 @@ export class Viewer3D {
       if (!prevSnap) this._gcUnusedAssets();
       this.cb.onMeasureChange?.(this.measurements);
     }
-    if (fit) this.fitView(false);
+    // Camera Persistence: only auto-fit to default ISO view on the very first model load of the session!
+    if (fit && !this._hasFittedOnce) {
+      this.fitView(false);
+      this._hasFittedOnce = true;
+    }
     if (animateReveal && visible) this._triggerLayerReveal(id, replace ? 'replace' : 'load');
     if (this.moldActive && this.shadowUndercut) this.refreshMoldCheck();
     this.dirty = true;
@@ -912,6 +1604,7 @@ export class Viewer3D {
     const { layer: l1, meta: m1 } = await this.addModel(origPath, blenderPath, { replace: false, fit: true, visible: false, label: `[原模] ${origPath.split(/[\\/]/).pop()}`, recordUndo: false, animateReveal: false });
     const { layer: l2, meta: m2 } = await this.addModel(decPath, blenderPath, { replace: false, fit: false, visible: true, label: `[精简后] ${decPath.split(/[\\/]/).pop()}`, recordUndo: false, animateReveal: true });
     this.comparePair = { origLayerId: l1.id, decLayerId: l2.id, showing: 'dec' };
+    this.compareSplit = false;
     this.selectedLayerId = l2.id;
     this.selectedLayerIds = new Set([l2.id]);
     this.selectedCollectionId = null;
@@ -922,6 +1615,7 @@ export class Viewer3D {
 
   switchCompare(which) {
     if (!this.comparePair) return false;
+    this.compareSplit = false;
     this.comparePair.showing = which;
     for (const l of this.layers) {
       if (l.id === this.comparePair.origLayerId) l.visible = which === 'orig';
@@ -947,7 +1641,7 @@ export class Viewer3D {
       const inSel = this.layers.find((l) => this.selectedLayerIds.has(l.id));
       if (inSel) return inSel;
     }
-    return this.layers.find((l) => l.visible) || this.layers[0] || null;
+    return null;
   }
 
   getSelectedLayerIds() {
@@ -969,6 +1663,171 @@ export class Viewer3D {
   }
 
   getVisibleLayers() { return this.layers.filter((l) => l.visible && this.assets.has(l.assetId)); }
+
+  getSceneStats() {
+    const vis = this.getVisibleLayers();
+    const activeIds = new Set(this.getActiveLayerGroup().map((l) => l.id));
+    let totalTris = 0;
+    let selectedTris = 0;
+    const visibleLayers = [];
+    for (const l of vis) {
+      const tris = this.assets.get(l.assetId)?.meta?.triCount | 0;
+      totalTris += tris;
+      if (activeIds.has(l.id)) selectedTris += tris;
+      visibleLayers.push({ id: l.id, name: l.name, tris });
+    }
+    return { totalTris, selectedTris, visibleLayers };
+  }
+
+  selectAllLayers() {
+    const vis = this.getVisibleLayers();
+    this.selectedCollectionId = null;
+    this.selectedLayerIds = new Set(vis.map((l) => l.id));
+    this.selectedLayerId = vis.length > 0 ? vis[vis.length - 1].id : null;
+    this.dirty = true;
+    this.cb.onSceneChange?.();
+    return this.selectedLayerIds.size;
+  }
+
+  deselectAllLayers() {
+    if (this.selectedLayerIds.size === 0 && !this.selectedLayerId && !this.selectedCollectionId) return;
+    this.selectedLayerIds.clear();
+    this.selectedLayerId = null;
+    this.selectedCollectionId = null;
+    this.dirty = true;
+    this.cb.onSceneChange?.();
+  }
+
+  deleteSelectedLayers() {
+    const targets = this.getActiveLayerGroup();
+    if (!targets.length) return 0;
+    this.pushUndo('删除选中模型');
+    const delIds = new Set(targets.map((l) => l.id));
+    this.layers = this.layers.filter((l) => !delIds.has(l.id));
+    for (const id of delIds) {
+      this.layerReveal.delete(id);
+      this.selectedLayerIds.delete(id);
+    }
+    this._pruneEmptyCollections();
+    const aliveIds = new Set(this.layers.map((l) => l.id));
+    for (const id of [...this.selectedLayerIds]) {
+      if (!aliveIds.has(id)) this.selectedLayerIds.delete(id);
+    }
+    if (this.selectedLayerId && !aliveIds.has(this.selectedLayerId)) {
+      const rem = [...this.selectedLayerIds];
+      this.selectedLayerId = rem.length > 0 ? rem[rem.length - 1] : null;
+    }
+    if (this.selectedCollectionId && !this.collections.some((c) => c.id === this.selectedCollectionId)) {
+      this.selectedCollectionId = null;
+    }
+    if (this.comparePair && (delIds.has(this.comparePair.origLayerId) || delIds.has(this.comparePair.decLayerId))) {
+      this.comparePair = null;
+      this.compareSplit = false;
+    }
+    this._gcUnusedAssets();
+    this.dirty = true;
+    this.cb.onSceneChange?.();
+    return targets.length;
+  }
+
+  focusSelected() {
+    const b = this.getActiveBbox() || this.getSceneWorldBbox();
+    if (!b) return false;
+    const center = [(b.min[0]+b.max[0])*0.5, (b.min[1]+b.max[1])*0.5, (b.min[2]+b.max[2])*0.5];
+    const diag = Math.max(1e-3, Math.hypot(b.max[0]-b.min[0], b.max[1]-b.min[1], b.max[2]-b.min[2]));
+    this._glideTo({ target: center, yaw: this.cam.yaw, pitch: this.cam.pitch, dist: diag * 1.42 }, true);
+    return true;
+  }
+
+  hideSelected() {
+    const targets = this.getActiveLayerGroup().filter((l) => l.visible);
+    if (!targets.length) return 0;
+    this.pushUndo('隐藏选中模型');
+    for (const l of targets) l.visible = false;
+    this.dirty = true;
+    this.cb.onSceneChange?.();
+    return targets.length;
+  }
+
+  unhideAll() {
+    const hidden = this.layers.filter((l) => !l.visible);
+    if (!hidden.length) return 0;
+    this.pushUndo('显示全部模型');
+    for (const l of hidden) l.visible = true;
+    this._isolateSaved = null;
+    this.dirty = true;
+    this.cb.onSceneChange?.();
+    return hidden.length;
+  }
+
+  toggleIsolateSelected() {
+    if (this._isolateSaved) {
+      this.pushUndo('退出独显');
+      for (const l of this.layers) {
+        if (this._isolateSaved.has(l.id)) l.visible = this._isolateSaved.get(l.id);
+      }
+      this._isolateSaved = null;
+      this.dirty = true;
+      this.cb.onSceneChange?.();
+      return false;
+    }
+    const targets = this.getActiveLayerGroup();
+    if (!targets.length) return false;
+    const targetSet = new Set(targets.map((l) => l.id));
+    this._isolateSaved = new Map(this.layers.map((l) => [l.id, l.visible]));
+    this.pushUndo('独显选中模型');
+    for (const l of this.layers) {
+      l.visible = targetSet.has(l.id);
+    }
+    this.dirty = true;
+    this.cb.onSceneChange?.();
+    return true;
+  }
+
+  autoArrangeLayers() {
+    const vis = this.getVisibleLayers();
+    if (!vis.length) return 0;
+    const infos = [];
+    let maxW = 0, maxD = 0, avgSize = 0;
+    for (const l of vis) {
+      const b = this.getLayerWorldBbox(l);
+      if (!b) continue;
+      const sx = Math.max(1e-3, b.max[0] - b.min[0]);
+      const sy = Math.max(1e-3, b.max[1] - b.min[1]);
+      if (sx > maxW) maxW = sx;
+      if (sy > maxD) maxD = sy;
+      avgSize += Math.max(sx, sy);
+      infos.push({ layer: l, bbox: b, sx, sy });
+    }
+    if (!infos.length) return 0;
+    avgSize /= infos.length;
+
+    this.pushUndo('自动平铺排布');
+    const cols = Math.ceil(Math.sqrt(infos.length));
+    const rows = Math.ceil(infos.length / cols);
+    const gap = Math.max(avgSize * 0.22, 4.0);
+    const cellW = maxW + gap;
+    const cellD = maxD + gap;
+    const totalW = (cols - 1) * cellW;
+    const totalD = (rows - 1) * cellD;
+
+    for (let i = 0; i < infos.length; i++) {
+      const { layer, bbox } = infos[i];
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      const targetCx = col * cellW - totalW * 0.5;
+      const targetCy = totalD * 0.5 - row * cellD;
+      const curCx = (bbox.min[0] + bbox.max[0]) * 0.5;
+      const curCy = (bbox.min[1] + bbox.max[1]) * 0.5;
+      layer.pos[0] += targetCx - curCx;
+      layer.pos[1] += targetCy - curCy;
+      layer.pos[2] += -bbox.min[2]; // Snap bottom to Z = 0
+    }
+    this.dirty = true;
+    this.cb.onTransformChange?.();
+    this.cb.onSceneChange?.();
+    return infos.length;
+  }
 
   createCollection(layerIds, name = null) {
     const idSet = new Set(Array.isArray(layerIds) ? layerIds : []);
@@ -1091,6 +1950,7 @@ export class Viewer3D {
     if (idx < 0) return;
     this.pushUndo('删除图层');
     const [removed] = this.layers.splice(idx, 1);
+    this.layerReveal.delete(layerId);
     this._pruneEmptyCollections();
     this.selectedLayerIds.delete(layerId);
     const aliveIds = new Set(this.layers.map((l) => l.id));
@@ -1112,7 +1972,10 @@ export class Viewer3D {
     } else if (this.selectedLayerId && this.selectedLayerIds.size === 0 && aliveIds.has(this.selectedLayerId)) {
       this.selectedLayerIds.add(this.selectedLayerId);
     }
-    if (this.comparePair && (this.comparePair.origLayerId === layerId || this.comparePair.decLayerId === layerId)) this.comparePair = null;
+    if (this.comparePair && (this.comparePair.origLayerId === layerId || this.comparePair.decLayerId === layerId)) {
+      this.comparePair = null;
+      this.compareSplit = false;
+    }
     this._gcUnusedAssets();
     this.dirty = true;
     this.cb.onSceneChange?.();
@@ -1492,6 +2355,7 @@ export class Viewer3D {
   beginModalTransform(kind) {
     const group = this.getActiveLayerGroup();
     if (!group.length) return;
+    this._introOrbit = null;
     const origs = this._captureGroupOrigs(group);
     const pivot = this._getActiveGroupPivot(group);
     this.modalOp = {
@@ -1543,7 +2407,7 @@ export class Viewer3D {
   }
 
   async refreshMoldCheck() {
-    const l = this.getSelectedLayer();
+    const l = this.getSelectedLayer() || this.layers.find((x) => x.visible) || this.layers[0] || null;
     if (!l) return null;
     const asset = this.assets.get(l.assetId);
     if (!asset) return null;
@@ -1594,8 +2458,12 @@ export class Viewer3D {
     if (this.gizmoDrag?.moved && this.gizmoDrag.startSnapshot) {
       this._commitUndoSnapshot(this.gizmoDrag.startSnapshot);
     }
+    if (this.drag?.mode === 'boxselect') {
+      this.cb.onBoxSelectChange?.(null);
+    }
     this.drag = null;
     this.gizmoDrag = null;
+    this._dragVel = null;
     this._updateCursor();
   }
 
@@ -1617,6 +2485,8 @@ export class Viewer3D {
   }
 
   setStandardView(preset, autoOrtho = false) {
+    this._introOrbit = null;
+    this._resetInertia();
     const b = this.getSceneWorldBbox();
     const target = b ? [(b.min[0]+b.max[0])*0.5, (b.min[1]+b.max[1])*0.5, (b.min[2]+b.max[2])*0.5] : this.cam.target;
     const views = {
@@ -1647,13 +2517,11 @@ export class Viewer3D {
     const curDir = v3norm(v3sub(eye, this.cam.target));
     let targetDir = curDir;
     if (flickVec) {
-      // Blender Alt+MMB directional flick: bias current camera direction along screen drag axis!
       const fwd = v3norm(v3sub(this.cam.target, eye));
       let right = v3cross(fwd, [0, 0, 1]);
       if (v3len(right) < 1e-4) right = v3cross(fwd, [0, 1, 0]);
       right = v3norm(right);
       const up = v3norm(v3cross(right, fwd));
-      // Dragging mouse right rotates camera left (shows left side -> eye moves along -right); dragging down moves eye up!
       targetDir = v3norm(v3add(v3add(curDir, v3mul(right, -flickVec[0] * 1.45)), v3mul(up, flickVec[1] * 1.45)));
     }
     let best = CARDINAL_VIEWS[0], bestDot = -2;
@@ -1673,6 +2541,8 @@ export class Viewer3D {
   }
 
   _glideTo(dst, animate) {
+    this._introOrbit = null;
+    this._resetInertia();
     if (!animate) { Object.assign(this.cam, dst); this.glide = null; this.dirty = true; return; }
     this.glide = { t0: performance.now(), dur: 240, from: { target: [...this.cam.target], yaw: this.cam.yaw, pitch: this.cam.pitch, dist: this.cam.dist }, to: dst };
     this.dirty = true;
@@ -1720,6 +2590,113 @@ export class Viewer3D {
     return { orig: eye, dir: v3norm(v3add(v3add(fwd, v3mul(right, nx * tanH * aspect)), v3mul(up, ny * tanH))) };
   }
 
+  // ===== Blender Top-Right 3D RGB Axis Orientation Orb =====
+
+  _initAxisOrb() {
+    const host = this.hud?.parentElement;
+    if (!host) return;
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 76 76');
+    svg.setAttribute('aria-label', '3D Orientation Gizmo');
+    svg.style.cssText = 'position:absolute;top:58px;right:20px;width:76px;height:76px;z-index:12;pointer-events:auto;user-select:none;overflow:visible;cursor:pointer;';
+    svg.addEventListener('mousedown', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+    });
+    svg.addEventListener('mousemove', (e) => {
+      const tgt = e.target?.closest?.('[data-axis-id]');
+      const id = tgt ? tgt.getAttribute('data-axis-id') : '_bg';
+      if (id !== this._orbHoverId) {
+        this._orbHoverId = id;
+        this._updateAxisOrb(this._lastViewNrm);
+      }
+    });
+    svg.addEventListener('mouseleave', () => {
+      if (this._orbHoverId !== null) {
+        this._orbHoverId = null;
+        this._updateAxisOrb(this._lastViewNrm);
+      }
+    });
+    svg.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const tgt = e.target?.closest?.('[data-axis-id]');
+      if (!tgt) return;
+      const id = tgt.getAttribute('data-axis-id');
+      const def = AXIS_ORB_DEFS.find((d) => d.id === id);
+      if (!def) return;
+      if (this.turntableActive) this.setTurntable(false);
+      const curDir = v3norm(v3sub(this._eyePos(), this.cam.target));
+      const nextView = v3dot(curDir, def.dir) > 0.985 ? def.flip : def.view;
+      this.setStandardView(nextView, true);
+    });
+    host.appendChild(svg);
+    this._orbEl = svg;
+    this._orbEl.style.display = this.showAxisOrb ? 'block' : 'none';
+  }
+
+  _updateAxisOrb(viewNrm) {
+    if (!this._orbEl || !viewNrm) return;
+    this._lastViewNrm = viewNrm;
+    if (!this.showAxisOrb) {
+      if (this._orbEl.style.display !== 'none') this._orbEl.style.display = 'none';
+      return;
+    }
+    if (this._orbEl.style.display !== 'block') this._orbEl.style.display = 'block';
+
+    const bg = BG_MAP[this.bgMode] || BG_MAP.white;
+    const key = `${viewNrm[0].toFixed(3)},${viewNrm[1].toFixed(3)},${viewNrm[2].toFixed(3)},${viewNrm[3].toFixed(3)},${viewNrm[4].toFixed(3)},${viewNrm[5].toFixed(3)},${viewNrm[6].toFixed(3)},${viewNrm[7].toFixed(3)},${viewNrm[8].toFixed(3)}|${this._orbHoverId || ''}|${bg.dark ? 1 : 0}`;
+    if (key === this._lastOrbKey) return;
+    this._lastOrbKey = key;
+
+    const cx = 38, cy = 38, rad = 25.5;
+    // Project each axis vector into camera space using column-major viewNrm
+    const pts = AXIS_ORB_DEFS.map((d) => {
+      const vx = viewNrm[0]*d.dir[0] + viewNrm[3]*d.dir[1] + viewNrm[6]*d.dir[2];
+      const vy = viewNrm[1]*d.dir[0] + viewNrm[4]*d.dir[1] + viewNrm[7]*d.dir[2];
+      const vz = viewNrm[2]*d.dir[0] + viewNrm[5]*d.dir[1] + viewNrm[8]*d.dir[2];
+      return { ...d, sx: cx + vx * rad, sy: cy - vy * rad, vz };
+    });
+    pts.sort((a, b) => a.vz - b.vz);
+
+    const hoveredAny = this._orbHoverId !== null;
+    const diskFill = bg.dark
+      ? (hoveredAny ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.05)')
+      : (hoveredAny ? 'rgba(15,23,42,0.09)' : 'rgba(15,23,42,0.035)');
+    const diskStroke = bg.dark
+      ? (hoveredAny ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.08)')
+      : (hoveredAny ? 'rgba(15,23,42,0.14)' : 'rgba(15,23,42,0.07)');
+
+    let svgHtml = `<circle cx="${cx}" cy="${cy}" r="35" fill="${diskFill}" stroke="${diskStroke}" stroke-width="1"/>`;
+    // Back-to-front draw of axis stems + spheres
+    for (const p of pts) {
+      const isHov = this._orbHoverId === p.id;
+      const depthOp = p.vz >= -0.05 ? 1.0 : Math.max(0.42, 0.85 + p.vz * 0.45);
+      if (p.pos) {
+        svgHtml += `<line x1="${cx}" y1="${cy}" x2="${p.sx.toFixed(1)}" y2="${p.sy.toFixed(1)}" stroke="${p.col}" stroke-width="${isHov ? 2.6 : 2.0}" stroke-linecap="round" opacity="${(depthOp * 0.92).toFixed(2)}"/>`;
+      }
+      if (p.pos) {
+        const r = isHov ? 9.4 : 8.2;
+        svgHtml += `<g data-axis-id="${p.id}" style="cursor:pointer" opacity="${depthOp.toFixed(2)}">`;
+        svgHtml += `<circle cx="${p.sx.toFixed(1)}" cy="${p.sy.toFixed(1)}" r="${r}" fill="${p.col}" stroke="${isHov ? '#ffffff' : 'rgba(255,255,255,0.35)'}" stroke-width="${isHov ? 1.5 : 0.8}"/>`;
+        svgHtml += `<text x="${p.sx.toFixed(1)}" y="${(p.sy + 3.4).toFixed(1)}" text-anchor="middle" fill="#ffffff" font-family="Segoe UI,system-ui,sans-serif" font-size="9.5" font-weight="700" pointer-events="none">${p.lbl}</text>`;
+        svgHtml += `</g>`;
+      } else {
+        const r = isHov ? 7.8 : 5.8;
+        const fill = isHov ? p.col : (bg.dark ? 'rgba(24,28,40,0.72)' : 'rgba(255,255,255,0.78)');
+        svgHtml += `<g data-axis-id="${p.id}" style="cursor:pointer" opacity="${(isHov ? 1.0 : depthOp * 0.88).toFixed(2)}">`;
+        svgHtml += `<circle cx="${p.sx.toFixed(1)}" cy="${p.sy.toFixed(1)}" r="${r}" fill="${fill}" stroke="${p.col}" stroke-width="1.6"/>`;
+        if (isHov) {
+          svgHtml += `<text x="${p.sx.toFixed(1)}" y="${(p.sy + 3.0).toFixed(1)}" text-anchor="middle" fill="#ffffff" font-family="Segoe UI,system-ui,sans-serif" font-size="8" font-weight="700" pointer-events="none">${p.lbl}</text>`;
+        }
+        svgHtml += `</g>`;
+      }
+    }
+    this._orbEl.innerHTML = svgHtml;
+  }
+
+  // ===== 3D Gizmo Hit Testing =====
+
   _getGizmoPivotAndSize() {
     if (this.activeTool === 'select' || this.measureMode) return null;
     const group = this.getActiveLayerGroup();
@@ -1727,7 +2704,6 @@ export class Viewer3D {
     const b = this.getActiveBbox();
     if (!b) return null;
     const ctr = [(b.min[0]+b.max[0])*0.5, (b.min[1]+b.max[1])*0.5, (b.min[2]+b.max[2])*0.5];
-    // Constant comfortable screen-space size (~18% of viewport height) just like Blender Gizmos!
     const dist = this.cam.ortho ? this.cam.dist : Math.max(1e-3, v3len(v3sub(this._eyePos(), ctr)));
     const size = dist * 0.145;
     return { layer: this.getSelectedLayer() || group[0], layers: group, ctr, size };
@@ -1745,15 +2721,12 @@ export class Viewer3D {
     const axes = [[1,0,0,'x'], [0,1,0,'y'], [0,0,1,'z']];
     const mode = this.activeTool;
     let best = null, bestD = 12;
-
     const check = (id, d) => { if (d < bestD) { bestD = d; best = id; } };
 
-    // 1. Center handle (uniform scale or free move)
     const dCtr = Math.hypot(mx - p0.x, my - p0.y);
     if (mode === 'scale' && dCtr < 15) return 'scale_uniform';
     if ((mode === 'move' || mode === 'transform') && dCtr < 13) return 'move_free';
 
-    // 2. Move / Scale axis shafts
     const doMove = mode === 'move' || mode === 'transform';
     const doScale = mode === 'scale' || mode === 'transform';
     const doRot = mode === 'rotate' || mode === 'transform';
@@ -1803,17 +2776,73 @@ export class Viewer3D {
     return best;
   }
 
+  // ===== Input Handling (Blender Native Box-Select + MMB Orbit + Inertia + Zoom-to-Mouse) =====
+
+  _applyBoxSelect(bx0, by0, bx1, by1, { shift = false, ctrl = false } = {}) {
+    const rect = this.canvas.getBoundingClientRect();
+    const { vp } = this._buildCamMats(this.cam, rect.width, rect.height, 40);
+    const vis = this.getVisibleLayers();
+    const matched = [];
+
+    for (const l of vis) {
+      const b = this.getLayerWorldBbox(l);
+      if (!b) continue;
+      const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
+      let sMinX = Infinity, sMinY = Infinity, sMaxX = -Infinity, sMaxY = -Infinity;
+      let anyValid = false;
+      const pts = [
+        [x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],
+        [x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1],
+        [(x0+x1)*0.5, (y0+y1)*0.5, (z0+z1)*0.5],
+      ];
+      for (const p of pts) {
+        const sp = projectPt(vp, p, rect.width, rect.height);
+        if (!sp) continue;
+        anyValid = true;
+        if (sp.x < sMinX) sMinX = sp.x;
+        if (sp.x > sMaxX) sMaxX = sp.x;
+        if (sp.y < sMinY) sMinY = sp.y;
+        if (sp.y > sMaxY) sMaxY = sp.y;
+      }
+      if (anyValid && sMaxX >= bx0 && sMinX <= bx1 && sMaxY >= by0 && sMinY <= by1) {
+        matched.push(l.id);
+      }
+    }
+
+    this.selectedCollectionId = null;
+    if (shift) {
+      for (const id of matched) this.selectedLayerIds.add(id);
+      if (matched.length > 0) this.selectedLayerId = matched[matched.length - 1];
+    } else if (ctrl) {
+      for (const id of matched) this.selectedLayerIds.delete(id);
+      if (this.selectedLayerId && !this.selectedLayerIds.has(this.selectedLayerId)) {
+        const rem = [...this.selectedLayerIds];
+        this.selectedLayerId = rem.length > 0 ? rem[rem.length - 1] : null;
+      }
+    } else {
+      this.selectedLayerIds = new Set(matched);
+      this.selectedLayerId = matched.length > 0 ? matched[matched.length - 1] : null;
+    }
+    this.dirty = true;
+    this.cb.onSceneChange?.();
+  }
+
   _bindInput() {
     const c = this.canvas;
     c.addEventListener('contextmenu', (e) => e.preventDefault());
+
     c.addEventListener('mousedown', async (e) => {
+      // Instantly cancel intro orbit sweep & inertia on any click!
+      this._introOrbit = null;
+      this._resetInertia();
+      this.glide = null;
+
       if (this.modalOp) {
         if (e.button === 0) this.commitModalTransform();
         else if (e.button === 2) this.cancelModalTransform();
         e.preventDefault();
         return;
       }
-      this.glide = null;
 
       // 1. Measure mode point picking
       if (this.measureMode && e.button === 0 && !e.altKey) {
@@ -1846,10 +2875,11 @@ export class Viewer3D {
       }
 
       // 2. Left-click on 3D Gizmo handle -> start direct Blender Gizmo transform!
-      if (e.button === 0 && !e.altKey && !e.shiftKey && this.activeTool !== 'select') {
+      if (e.button === 0 && !e.altKey && !e.shiftKey && !e.ctrlKey && this.activeTool !== 'select') {
         const hit = this._hitTestGizmo(e.clientX, e.clientY);
         const g = hit ? this._getGizmoPivotAndSize() : null;
         if (hit && g) {
+          if (this.turntableActive) this.setTurntable(false);
           const rect = c.getBoundingClientRect();
           const { vp } = this._buildCamMats(this.cam, rect.width, rect.height, 40);
           const p0 = projectPt(vp, g.ctr, rect.width, rect.height);
@@ -1886,33 +2916,42 @@ export class Viewer3D {
         }
       }
 
-      // 3. Blender Navigation:
-      //    - Shift+MMB or RMB = Pan
+      // 3. Blender Native Navigation & Box Select:
+      //    - MMB = Orbit ONLY (LMB NEVER orbits!)
+      //    - Shift+MMB or RMB (not measuring) = Pan
       //    - Ctrl+MMB = Smooth Zoom
-      //    - Alt+MMB (or Alt+LMB) = Blender Alt-Snap view!
-      //    - MMB = Orbit (auto-restores perspective if snapped)
-      //    - LMB = Click to pick layer, or drag empty canvas to orbit (friendly fallback)
+      //    - Alt+MMB = Blender Cardinal View Snap
+      //    - LMB = Click to pick/deselect, Drag > 4px = Blender Box Select!
       const isPan = (e.button === 1 && e.shiftKey) || (e.button === 2 && !this.measureMode);
       const isZoom = e.button === 1 && e.ctrlKey && !e.shiftKey;
-      const isAltSnap = (e.button === 1 || e.button === 0) && e.altKey;
-      const isOrbit = (e.button === 1 && !e.shiftKey && !e.ctrlKey && !e.altKey) || (e.button === 0 && !e.altKey);
+      const isAltSnap = e.button === 1 && e.altKey;
+      const isOrbit = e.button === 1 && !e.shiftKey && !e.ctrlKey && !e.altKey;
+      const isBoxSelect = e.button === 0 && !this.measureMode;
 
+      const now = performance.now();
       if (isZoom) {
-        this.drag = { mode: 'zoom', x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, moved: false };
+        if (this.turntableActive) this.setTurntable(false);
+        this.drag = { mode: 'zoom', x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, lastTs: now, moved: false };
         e.preventDefault();
       } else if (isAltSnap) {
-        this.drag = { mode: 'altsnap', x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, moved: false, snapped: false };
+        if (this.turntableActive) this.setTurntable(false);
+        this.drag = { mode: 'altsnap', x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, lastTs: now, moved: false, snapped: false };
         e.preventDefault();
       } else if (isPan) {
-        this.drag = { mode: 'pan', x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, moved: false };
+        if (this.turntableActive) this.setTurntable(false);
+        this.drag = { mode: 'pan', x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, lastTs: now, moved: false };
         e.preventDefault();
       } else if (isOrbit) {
-        this.drag = { mode: 'orbit', x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, moved: false, isLmb: e.button === 0, shiftKey: !!e.shiftKey };
+        if (this.turntableActive) this.setTurntable(false);
+        this.drag = { mode: 'orbit', x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, lastTs: now, moved: false };
+        e.preventDefault();
+      } else if (isBoxSelect) {
+        this.drag = { mode: 'boxselect', x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, lastTs: now, moved: false, shiftKey: !!e.shiftKey, ctrlKey: !!e.ctrlKey };
         e.preventDefault();
       }
     });
 
-    window.addEventListener('mousemove', (e) => {
+    this._onWindowMouseMove = (e) => {
       if (this.modalOp) {
         if (this.modalOp.startX === null) { this.modalOp.startX = e.clientX; this.modalOp.startY = e.clientY; return; }
         const dx = e.clientX - this.modalOp.startX, dy = e.clientY - this.modalOp.startY;
@@ -1980,7 +3019,6 @@ export class Viewer3D {
           let diff = ang - gd.startAng;
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
-          // Determine sign from camera view dot axis so rotation visually follows mouse direction!
           const eye = this._eyePos(), viewDir = v3norm(v3sub(eye, this.cam.target));
           const axVec = [gd.axIdx === 0 ? 1 : 0, gd.axIdx === 1 ? 1 : 0, gd.axIdx === 2 ? 1 : 0];
           const sign = v3dot(viewDir, axVec) >= 0 ? -1 : 1;
@@ -1996,7 +3034,6 @@ export class Viewer3D {
             this._applyGroupRotationFromOrigs(origs, gd.pivot, axisAngleMat3(gd.axIdx, deg));
           }
         } else if (gd.handle.startsWith('scale_')) {
-          // Always strictly uniform proportional scaling (3 axes linked!)
           const rect = c.getBoundingClientRect();
           let factor;
           if (gd.handle === 'scale_uniform') {
@@ -2015,7 +3052,6 @@ export class Viewer3D {
       }
 
       if (!this.drag) {
-        // Hover highlight for 3D Gizmo when idle
         if (this.activeTool !== 'select' && !this.measureMode && e.target === c) {
           const hit = this._hitTestGizmo(e.clientX, e.clientY);
           if (hit !== this.gizmoHover) { this.gizmoHover = hit; this._updateCursor(); this.dirty = true; }
@@ -2025,13 +3061,32 @@ export class Viewer3D {
         return;
       }
 
+      const now = performance.now();
+      const dt = Math.max(0.004, Math.min(0.06, (now - (this.drag.lastTs || now)) / 1000));
       const dx = e.clientX - this.drag.x, dy = e.clientY - this.drag.y;
       const totD = Math.hypot(e.clientX - this.drag.startX, e.clientY - this.drag.startY);
       if (totD > 4) this.drag.moved = true;
-      this.drag.x = e.clientX; this.drag.y = e.clientY;
+      this.drag.x = e.clientX; this.drag.y = e.clientY; this.drag.lastTs = now;
+
+      if (this.drag.mode === 'boxselect') {
+        if (this.drag.moved) {
+          const rect = c.getBoundingClientRect();
+          const x0 = Math.max(0, Math.min(rect.width, Math.min(this.drag.startX, e.clientX) - rect.left));
+          const y0 = Math.max(0, Math.min(rect.height, Math.min(this.drag.startY, e.clientY) - rect.top));
+          const x1 = Math.max(0, Math.min(rect.width, Math.max(this.drag.startX, e.clientX) - rect.left));
+          const y1 = Math.max(0, Math.min(rect.height, Math.max(this.drag.startY, e.clientY) - rect.top));
+          this.cb.onBoxSelectChange?.({ x0, y0, x1, y1 });
+        }
+        return;
+      }
 
       if (this.drag.mode === 'zoom') {
-        this.cam.dist = Math.max(0.1, Math.min(1e6, this.cam.dist * Math.exp(dy * 0.008)));
+        const dLog = dy * 0.008;
+        this.cam.dist = Math.max(0.1, Math.min(1e6, this.cam.dist * Math.exp(dLog)));
+        if (this.cameraInertia) {
+          const inst = Math.max(-14, Math.min(14, dLog / dt));
+          this._dragVel = { kind: 'zoom', dist: this._dragVel?.kind === 'zoom' ? this._dragVel.dist * 0.55 + inst * 0.45 : inst, ts: now };
+        }
       } else if (this.drag.mode === 'altsnap') {
         if (!this.drag.snapped && totD >= 26) {
           this.drag.snapped = true;
@@ -2040,30 +3095,55 @@ export class Viewer3D {
           this._snapNearestCardinal([fx, fy]);
         }
       } else if (this.drag.mode === 'orbit') {
+        const dYaw = -dx * 0.0075;
+        const dPitch = dy * 0.0075;
         if (e.altKey) {
-          // Pressing Alt mid-orbit switches to Blender Alt-snap!
-          this.cam.yaw -= dx * 0.0075;
-          this.cam.pitch = Math.max(-1.565, Math.min(1.565, this.cam.pitch + dy * 0.0075));
+          this.cam.yaw += dYaw;
+          this.cam.pitch = Math.max(-1.565, Math.min(1.565, this.cam.pitch + dPitch));
           this.drag.snapOnUp = true;
+          this._dragVel = null;
         } else {
           if (this._autoOrthoSaved !== null && this.drag.moved) {
             this.cam.ortho = this._autoOrthoSaved;
             this._autoOrthoSaved = null;
           }
-          this.cam.yaw -= dx * 0.0075;
-          this.cam.pitch = Math.max(-1.565, Math.min(1.565, this.cam.pitch + dy * 0.0075));
+          this.cam.yaw += dYaw;
+          this.cam.pitch = Math.max(-1.565, Math.min(1.565, this.cam.pitch + dPitch));
+          if (this.cameraInertia) {
+            const iy = Math.max(-12, Math.min(12, dYaw / dt));
+            const ip = Math.max(-10, Math.min(10, dPitch / dt));
+            const prev = this._dragVel?.kind === 'orbit' ? this._dragVel : null;
+            this._dragVel = {
+              kind: 'orbit',
+              yaw: prev ? prev.yaw * 0.55 + iy * 0.45 : iy,
+              pitch: prev ? prev.pitch * 0.55 + ip * 0.45 : ip,
+              ts: now,
+            };
+          }
         }
       } else if (this.drag.mode === 'pan') {
         const eye = this._eyePos(), fwd = v3norm(v3sub(this.cam.target, eye));
         let right = v3cross(fwd, [0, 0, 1]); if (v3len(right) < 1e-5) right = v3cross(fwd, [0, 1, 0]);
         right = v3norm(right); const up = v3cross(right, fwd);
         const factor = this.cam.dist * 0.0014;
-        this.cam.target = v3add(v3add(this.cam.target, v3mul(right, -dx * factor)), v3mul(up, dy * factor));
+        const move = v3add(v3mul(right, -dx * factor), v3mul(up, dy * factor));
+        this.cam.target = v3add(this.cam.target, move);
+        if (this.cameraInertia) {
+          const prev = this._dragVel?.kind === 'pan' ? this._dragVel : null;
+          const itx = move[0] / dt, ity = move[1] / dt, itz = move[2] / dt;
+          this._dragVel = {
+            kind: 'pan',
+            tx: prev ? prev.tx * 0.55 + itx * 0.45 : itx,
+            ty: prev ? prev.ty * 0.55 + ity * 0.45 : ity,
+            tz: prev ? prev.tz * 0.55 + itz * 0.45 : itz,
+            ts: now,
+          };
+        }
       }
       this.dirty = true;
-    });
+    };
 
-    window.addEventListener('mouseup', async (e) => {
+    this._onWindowMouseUp = async (e) => {
       if (this.gizmoDrag) {
         const gd = this.gizmoDrag;
         this.gizmoDrag = null;
@@ -2078,31 +3158,107 @@ export class Viewer3D {
       const d = this.drag;
       this.drag = null;
       if (!d) return;
+
+      // Apply smooth release inertia if user released while moving
+      const dv = this._dragVel;
+      this._dragVel = null;
+      if (this.cameraInertia && dv && !d.snapOnUp && (performance.now() - dv.ts) < 85) {
+        if (dv.kind === 'orbit') {
+          this._vel.yaw = dv.yaw * 0.52;
+          this._vel.pitch = dv.pitch * 0.48;
+          this._scheduleFrame();
+        } else if (dv.kind === 'pan') {
+          this._vel.tx = dv.tx * 0.45;
+          this._vel.ty = dv.ty * 0.45;
+          this._vel.tz = dv.tz * 0.45;
+          this._scheduleFrame();
+        } else if (dv.kind === 'zoom') {
+          this._vel.dist = dv.dist * 0.45;
+          this._scheduleFrame();
+        }
+      }
+
       if (d.mode === 'altsnap' && !d.snapped) {
         this._snapNearestCardinal(null);
       } else if (d.snapOnUp) {
         this._snapNearestCardinal(null);
-      } else if (d.isLmb && !d.moved && !this.measureMode && this.layers.length > 0 && e.target === c) {
-        // Blender left-click in viewport -> ray-pick & select clicked layer (Shift+Click = additive multi-select)!
-        const additive = !!(e.shiftKey || d.shiftKey);
-        const vis = this.getVisibleLayers();
-        if (vis.length > 0) {
-          const inputs = this.getLayerTransformInputs(false);
-          const { orig, dir } = this._screenRay(e.clientX, e.clientY);
-          const res = await invoke('pick_scene_point', { layers: inputs, origin: orig, dir }).catch(() => null);
-          if (res && typeof res.layerIndex === 'number' && vis[res.layerIndex]) {
-            this.selectLayer(vis[res.layerIndex].id, { additive });
+      } else if (d.mode === 'boxselect') {
+        this.cb.onBoxSelectChange?.(null);
+        if (d.moved) {
+          const rect = c.getBoundingClientRect();
+          const bx0 = Math.min(d.startX, e.clientX) - rect.left;
+          const by0 = Math.min(d.startY, e.clientY) - rect.top;
+          const bx1 = Math.max(d.startX, e.clientX) - rect.left;
+          const by1 = Math.max(d.startY, e.clientY) - rect.top;
+          this._applyBoxSelect(bx0, by0, bx1, by1, { shift: !!(e.shiftKey || d.shiftKey), ctrl: !!(e.ctrlKey || d.ctrlKey) });
+        } else if (!this.measureMode && e.target === c) {
+          // Plain LMB click: ray-pick clicked layer, or deselect all if clicking empty background!
+          const additive = !!(e.shiftKey || d.shiftKey);
+          const vis = this.getVisibleLayers();
+          if (vis.length > 0) {
+            const inputs = this.getLayerTransformInputs(false);
+            const { orig, dir } = this._screenRay(e.clientX, e.clientY);
+            const res = await invoke('pick_scene_point', { layers: inputs, origin: orig, dir }).catch(() => null);
+            if (res && typeof res.layerIndex === 'number' && vis[res.layerIndex]) {
+              this.selectLayer(vis[res.layerIndex].id, { additive });
+            } else if (!additive) {
+              this.deselectAllLayers();
+            }
+          } else if (!additive) {
+            this.deselectAllLayers();
           }
         }
       }
-    });
+    };
 
-    window.addEventListener('blur', () => this.cancelDrag());
-    document.addEventListener('visibilitychange', () => { if (document.hidden) this.cancelDrag(); });
+    this._onWindowBlur = () => this.cancelDrag();
+    this._onVisChange = () => { if (document.hidden) this.cancelDrag(); };
+
+    window.addEventListener('mousemove', this._onWindowMouseMove);
+    window.addEventListener('mouseup', this._onWindowMouseUp);
+    window.addEventListener('blur', this._onWindowBlur);
+    document.addEventListener('visibilitychange', this._onVisChange);
 
     c.addEventListener('wheel', (e) => {
-      e.preventDefault(); this.glide = null;
-      this.cam.dist = Math.max(0.1, Math.min(1e6, this.cam.dist * Math.exp(e.deltaY * 0.0011)));
+      e.preventDefault();
+      this.glide = null;
+      this._introOrbit = null;
+      if (this.turntableActive) this.setTurntable(false);
+
+      const dLog = Math.max(-0.55, Math.min(0.55, e.deltaY * 0.0011));
+      const zoomFactor = Math.exp(dLog);
+
+      // Compute zoom-to-mouse target plane offset
+      let shiftVec = null;
+      if (this.zoomToMouse) {
+        const eye = this._eyePos();
+        const fwd = v3norm(v3sub(this.cam.target, eye));
+        const ray = this._screenRay(e.clientX, e.clientY);
+        const denom = v3dot(ray.dir, fwd);
+        if (Math.abs(denom) > 1e-5) {
+          const tHit = v3dot(v3sub(this.cam.target, ray.orig), fwd) / denom;
+          if (tHit > 0) {
+            const hitPt = v3add(ray.orig, v3mul(ray.dir, tHit));
+            const k = Math.max(-0.30, Math.min(0.32, 1.0 - zoomFactor));
+            shiftVec = v3mul(v3sub(hitPt, this.cam.target), k);
+          }
+        }
+      }
+
+      if (this.cameraInertia) {
+        // Immediate 35% crisp response + remaining 65% smoothly integrated via exponential damping (decay rate = 11)
+        this.cam.dist = Math.max(0.1, Math.min(1e6, this.cam.dist * Math.exp(dLog * 0.35)));
+        this._vel.dist = Math.max(-12, Math.min(12, this._vel.dist + dLog * 0.65 * 11));
+        if (shiftVec) {
+          this.cam.target = v3add(this.cam.target, v3mul(shiftVec, 0.35));
+          this._vel.tx += shiftVec[0] * 0.65 * 11;
+          this._vel.ty += shiftVec[1] * 0.65 * 11;
+          this._vel.tz += shiftVec[2] * 0.65 * 11;
+        }
+      } else {
+        this.cam.dist = Math.max(0.1, Math.min(1e6, this.cam.dist * zoomFactor));
+        if (shiftVec) this.cam.target = v3add(this.cam.target, shiftVec);
+      }
       this.dirty = true;
     }, { passive: false });
   }
@@ -2114,10 +3270,180 @@ export class Viewer3D {
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w; this.canvas.height = h;
       this.gl.viewport(0, 0, w, h);
+      this._disposeBloomFbos();
       this.dirty = true;
       return true;
     }
     return false;
+  }
+
+  // ===== Rendering Pipeline =====
+
+  _getLayerMorandiTint(layer) {
+    if (!this.randomPartColor) return [1, 1, 1];
+    const idx = hashString32(layer.id || layer.name || '0') % MORANDI_PALETTE.length;
+    return MORANDI_PALETTE[idx];
+  }
+
+  _computeClipPlane() {
+    if (!this.clip.enabled) return { enabled: 0, plane: [0, 0, -1, 0] };
+    const b = this.getSceneWorldBbox();
+    if (!b) return { enabled: 0, plane: [0, 0, -1, 0] };
+    const ai = this.clip.axis === 'x' ? 0 : this.clip.axis === 'y' ? 1 : 2;
+    const cut = b.min[ai] + (b.max[ai] - b.min[ai]) * this.clip.ratio;
+    const s = this.clip.flip ? 1.0 : -1.0;
+    const plane = [ai === 0 ? s : 0, ai === 1 ? s : 0, ai === 2 ? s : 0, -s * cut];
+    return { enabled: 1, plane };
+  }
+
+  _drawFloorGrid(vp, darkForFx) {
+    const gl = this.gl;
+    const eye = this._eyePos();
+    const gridRadius = Math.max(400, this.cam.dist * 10.5);
+    const step = Math.pow(10, Math.floor(Math.log10(Math.max(1e-3, this.cam.dist * 0.08))));
+
+    gl.useProgram(this.gridProg);
+    gl.uniformMatrix4fv(this.uGrid.uMVP, false, vp);
+    gl.uniform2f(this.uGrid.uCenterXY, this.cam.target[0], this.cam.target[1]);
+    gl.uniform1f(this.uGrid.uRadius, gridRadius);
+    gl.uniform1f(this.uGrid.uGridStep, step);
+    gl.uniform1f(this.uGrid.uDarkBg, darkForFx ? 1.0 : 0.0);
+    gl.uniform3fv(this.uGrid.uEyePos, eye);
+
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.bindVertexArray(this.emptyVao);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+    gl.bindVertexArray(null);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+  }
+
+  _drawParticlesAndRibbons(vp, activeReveals, darkForFx, dpr, bloomBoost = 0.0) {
+    const gl = this.gl;
+
+    // 1. Velocity-aligned 3D sweeping comet energy ribbons
+    gl.useProgram(this.ribbonProg);
+    gl.uniform1f(this.uR.uDarkMode, darkForFx ? 1.0 : 0.0);
+    gl.uniform1f(this.uR.uAlphaScale, bloomBoost > 0.1 ? 0.92 : 0.68);
+    for (const rv of activeReveals) {
+      const asset = this.assets.get(rv.layer.assetId);
+      if (!asset?.ribbonVao || rv.t > 0.92) continue;
+      const { mat4 } = buildLayerMatrix(rv.layer, asset.meta);
+      const mvp = m4mul(vp, mat4);
+      gl.uniformMatrix4fv(this.uR.uMVP, false, mvp);
+      gl.uniform1f(this.uR.uT, rv.t);
+      gl.uniform1f(this.uR.uRadius, asset.radius);
+      gl.bindVertexArray(asset.ribbonVao);
+      gl.drawArrays(gl.LINES, 0, asset.ribbonVertCount);
+    }
+
+    // 2. High-density area-weighted stardust particles + 4-point diamond flares
+    gl.useProgram(this.ptProg);
+    gl.uniform1f(this.uP.uDarkMode, darkForFx ? 1.0 : 0.0);
+    gl.uniform1f(this.uP.uBloomBoost, bloomBoost);
+    for (const rv of activeReveals) {
+      const asset = this.assets.get(rv.layer.assetId);
+      if (!asset?.ptVao) continue;
+      const { mat4 } = buildLayerMatrix(rv.layer, asset.meta);
+      const mvp = m4mul(vp, mat4);
+      gl.uniformMatrix4fv(this.uP.uMVP, false, mvp);
+      gl.uniform1f(this.uP.uRadius, asset.radius);
+      gl.bindVertexArray(asset.ptVao);
+
+      if (bloomBoost <= 0.01 && rv.t < 0.80) {
+        const trails = [
+          { dt: -0.038, fade: 0.22, sc: 0.68 },
+          { dt: -0.020, fade: 0.38, sc: 0.82 },
+        ];
+        const trailCnt = Math.min(asset.ptCount, 16000);
+        for (const tr of trails) {
+          const tt = Math.max(0.0, rv.t + tr.dt);
+          gl.uniform1f(this.uP.uT, tt);
+          gl.uniform1f(this.uP.uPointScale, dpr * tr.sc);
+          gl.uniform1f(this.uP.uTrailFade, tr.fade);
+          gl.drawArrays(gl.POINTS, 0, trailCnt);
+        }
+      }
+      gl.uniform1f(this.uP.uT, rv.t);
+      gl.uniform1f(this.uP.uPointScale, dpr * (bloomBoost > 0.1 ? 1.25 : 1.0));
+      gl.uniform1f(this.uP.uTrailFade, 1.0);
+      gl.drawArrays(gl.POINTS, 0, asset.ptCount);
+    }
+    gl.bindVertexArray(null);
+  }
+
+  _renderParticleBloom(vp, activeReveals, darkForFx, dpr) {
+    const gl = this.gl;
+    const cw = this.canvas.width, ch = this.canvas.height;
+    const bloom = this._ensureBloomFbos(cw, ch);
+    if (!bloom) return;
+
+    // 1. Render particles & ribbons into Half-Res HDR FBO (l1a)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, bloom.l1a.fbo);
+    gl.viewport(0, 0, bloom.w1, bloom.h1);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+    this._drawParticlesAndRibbons(vp, activeReveals, darkForFx, dpr * 0.65, 1.0);
+
+    // 2. Separable Gaussian Blur — Level 1 (Half-Res) & Level 2 (Quarter-Res)
+    gl.disable(gl.BLEND);
+    gl.useProgram(this.blurProg);
+    gl.bindVertexArray(this.emptyVao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1i(this.uBlur.uTex, 0);
+
+    // Level 1 Horizontal: l1a -> l1b
+    gl.bindFramebuffer(gl.FRAMEBUFFER, bloom.l1b.fbo);
+    gl.viewport(0, 0, bloom.w1, bloom.h1);
+    gl.bindTexture(gl.TEXTURE_2D, bloom.l1a.tex);
+    gl.uniform2f(this.uBlur.uDir, 1.0 / bloom.w1, 0.0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    // Level 1 Vertical: l1b -> l1a
+    gl.bindFramebuffer(gl.FRAMEBUFFER, bloom.l1a.fbo);
+    gl.bindTexture(gl.TEXTURE_2D, bloom.l1b.tex);
+    gl.uniform2f(this.uBlur.uDir, 0.0, 1.0 / bloom.h1);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    // Level 2 Downsample + Horizontal: l1a -> l2b
+    gl.bindFramebuffer(gl.FRAMEBUFFER, bloom.l2b.fbo);
+    gl.viewport(0, 0, bloom.w2, bloom.h2);
+    gl.bindTexture(gl.TEXTURE_2D, bloom.l1a.tex);
+    gl.uniform2f(this.uBlur.uDir, 1.0 / bloom.w2, 0.0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    // Level 2 Vertical: l2b -> l2a
+    gl.bindFramebuffer(gl.FRAMEBUFFER, bloom.l2a.fbo);
+    gl.bindTexture(gl.TEXTURE_2D, bloom.l2b.tex);
+    gl.uniform2f(this.uBlur.uDir, 0.0, 1.0 / bloom.h2);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    // 3. Composite 2-level HDR Bloom back onto main canvas
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, cw, ch);
+    gl.useProgram(this.compProg);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, bloom.l1a.tex); gl.uniform1i(this.uComp.uBloom1, 0);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, bloom.l2a.tex); gl.uniform1i(this.uComp.uBloom2, 1);
+    gl.uniform1f(this.uComp.uDarkMode, darkForFx ? 1.0 : 0.0);
+    gl.enable(gl.BLEND);
+    if (darkForFx) {
+      gl.blendFunc(gl.ONE_MINUS_DST_COLOR, gl.ONE); // Screen blend: plate + (1 - plate) * (1 - exp(-bloom * 0.95))
+    } else {
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    }
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    gl.bindVertexArray(null);
+    gl.disable(gl.BLEND);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(true);
   }
 
   _drawSceneCore(vp, viewNrm, includeOverlays) {
@@ -2160,83 +3486,90 @@ export class Viewer3D {
     gl.depthMask(true);
     gl.disable(gl.BLEND);
 
-    if (!vis.length) return;
+    const doSplit = !!(includeOverlays && this.comparePair && this.compareSplit);
+    const splitOrig = doSplit ? this.layers.find((l) => l.id === this.comparePair.origLayerId && this.assets.has(l.assetId)) : null;
+    const splitDec = doSplit ? this.layers.find((l) => l.id === this.comparePair.decLayerId && this.assets.has(l.assetId)) : null;
+    const canSplit = !!(doSplit && splitOrig && splitDec);
 
-    const revealByLayer = new Map(activeReveals.map((r) => [r.layer.id, r]));
-    const modeInt = this.moldActive
-      ? (this.moldWire ? 4 : 3)
-      : (this.displayMode === 'matcap_wire' ? 1 : this.displayMode === 'wire' ? 2 : 0);
+    if (vis.length > 0 || canSplit) {
+      const revealByLayer = new Map(activeReveals.map((r) => [r.layer.id, r]));
+      const modeInt = this.moldActive
+        ? (this.moldWire ? 4 : 3)
+        : (this.displayMode === 'matcap_wire' ? 1 : this.displayMode === 'wire' ? 2 : 0);
+      const { enabled: clipEn, plane: clipPlane } = this._computeClipPlane();
+      const selectedSet = (includeOverlays && this.layers.length >= 2)
+        ? new Set(this.getActiveLayerGroup().map((l) => l.id))
+        : null;
 
-    gl.useProgram(this.meshProg);
-    gl.uniformMatrix3fv(this.uM.uViewNrm, false, viewNrm);
-    gl.uniform1i(this.uM.uMode, modeInt);
-    gl.uniform3fv(this.uM.uPullDir, v3norm(this.pullDir));
-    gl.uniform1f(this.uM.uSinDraft, Math.sin(this.draftDeg * Math.PI / 180));
-    gl.uniform1f(this.uM.uDarkBg, darkForFx ? 1.0 : 0.0);
-    gl.uniform1f(this.uM.uRevealDark, darkForFx ? 1.0 : 0.0);
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.matcapTex); gl.uniform1i(this.uM.uMatCap, 0);
+      gl.useProgram(this.meshProg);
+      gl.uniformMatrix3fv(this.uM.uViewNrm, false, viewNrm);
+      gl.uniform1i(this.uM.uMode, modeInt);
+      gl.uniform3fv(this.uM.uPullDir, v3norm(this.pullDir));
+      gl.uniform1f(this.uM.uSinDraft, Math.sin(this.draftDeg * Math.PI / 180));
+      gl.uniform1f(this.uM.uDarkBg, darkForFx ? 1.0 : 0.0);
+      gl.uniform1f(this.uM.uRevealDark, darkForFx ? 1.0 : 0.0);
+      gl.uniform1i(this.uM.uClipEnabled, clipEn);
+      gl.uniform4fv(this.uM.uClipPlane, clipPlane);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.matcapTex); gl.uniform1i(this.uM.uMatCap, 0);
 
-    for (const l of vis) {
-      const asset = this.assets.get(l.assetId);
-      const { mat4, rot3 } = buildLayerMatrix(l, asset.meta);
-      const mvp = m4mul(vp, mat4);
-      const rv = revealByLayer.get(l.id);
-      gl.uniformMatrix4fv(this.uM.uMVP, false, mvp);
-      gl.uniformMatrix3fv(this.uM.uWorldNrm, false, rot3);
-      gl.uniform2f(this.uM.uRevealZ, asset.meta.bboxMin[2], Math.max(1e-4, asset.meta.bboxMax[2] - asset.meta.bboxMin[2]));
-      gl.uniform1f(this.uM.uRevealT, rv ? rv.t : -1.0);
-      const hasSh = (this.moldActive && this.shadowUndercut && asset.shadowReady && asset.moldTex) ? 1 : 0;
-      gl.uniform1i(this.uM.uHasShadow, hasSh);
-      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, hasSh ? asset.moldTex : this.dummyMoldTex); gl.uniform1i(this.uM.uMoldTex, 1);
-      gl.bindVertexArray(asset.vao);
-      gl.drawArrays(gl.TRIANGLES, 0, asset.vertexCount);
+      const drawOneLayer = (l) => {
+        const asset = this.assets.get(l.assetId);
+        if (!asset) return;
+        const { mat4, rot3 } = buildLayerMatrix(l, asset.meta);
+        const mvp = m4mul(vp, mat4);
+        const rv = revealByLayer.get(l.id);
+        gl.uniformMatrix4fv(this.uM.uMVP, false, mvp);
+        gl.uniformMatrix4fv(this.uM.uModel, false, mat4);
+        gl.uniformMatrix3fv(this.uM.uWorldNrm, false, rot3);
+        gl.uniform2f(this.uM.uRevealZ, asset.meta.bboxMin[2], Math.max(1e-4, asset.meta.bboxMax[2] - asset.meta.bboxMin[2]));
+        gl.uniform1f(this.uM.uRevealT, rv ? rv.t : -1.0);
+        gl.uniform1f(this.uM.uSelected, (selectedSet && selectedSet.has(l.id)) ? 1.0 : 0.0);
+        gl.uniform3fv(this.uM.uPartTint, this._getLayerMorandiTint(l));
+        const hasSh = (this.moldActive && this.shadowUndercut && asset.shadowReady && asset.moldTex) ? 1 : 0;
+        gl.uniform1i(this.uM.uHasShadow, hasSh);
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, hasSh ? asset.moldTex : this.dummyMoldTex); gl.uniform1i(this.uM.uMoldTex, 1);
+        gl.bindVertexArray(asset.vao);
+        gl.drawArrays(gl.TRIANGLES, 0, asset.vertexCount);
+      };
+
+      if (canSplit) {
+        const cw = this.canvas.width, ch = this.canvas.height;
+        const splitPx = Math.max(1, Math.min(cw - 1, Math.round(cw * this.compareSplitX)));
+        const others = vis.filter((l) => l.id !== splitOrig.id && l.id !== splitDec.id);
+        gl.enable(gl.SCISSOR_TEST);
+        // Left half: original mesh
+        gl.scissor(0, 0, splitPx, ch);
+        drawOneLayer(splitOrig);
+        for (const l of others) drawOneLayer(l);
+        // Right half: decimated mesh
+        gl.scissor(splitPx, 0, cw - splitPx, ch);
+        drawOneLayer(splitDec);
+        for (const l of others) drawOneLayer(l);
+        gl.disable(gl.SCISSOR_TEST);
+      } else {
+        for (const l of vis) drawOneLayer(l);
+      }
+      gl.bindVertexArray(null);
     }
-    gl.bindVertexArray(null);
 
-    // Draw swirling luminous point-cloud assembly reveal for animating layers
+    // Infinite fading floor grid + world X/Y axes (skipped when !includeOverlays)
+    if (includeOverlays && this.showFloorGrid) {
+      this._drawFloorGrid(vp, darkForFx);
+    }
+
+    // Draw swirling luminous point-cloud assembly reveal + 3D comet ribbons + 2-level HDR Gaussian Bloom
     if (activeReveals.length > 0) {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      gl.useProgram(this.ptProg);
       gl.enable(gl.BLEND);
       gl.depthMask(false);
       if (darkForFx) gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
       else gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      gl.uniform1f(this.uP.uDarkMode, darkForFx ? 1.0 : 0.0);
-
-      for (const rv of activeReveals) {
-        const asset = this.assets.get(rv.layer.assetId);
-        if (!asset?.ptVao) continue;
-        const { mat4 } = buildLayerMatrix(rv.layer, asset.meta);
-        const mvp = m4mul(vp, mat4);
-        gl.uniformMatrix4fv(this.uP.uMVP, false, mvp);
-        gl.uniform1f(this.uP.uRadius, asset.radius);
-        gl.bindVertexArray(asset.ptVao);
-
-        // Orbital motion-trail echoes (3 fast lagged passes while particles swirl rapidly)
-        if (rv.t < 0.80) {
-          const trails = [
-            { dt: -0.042, fade: 0.24, sc: 0.68 },
-            { dt: -0.026, fade: 0.36, sc: 0.78 },
-            { dt: -0.012, fade: 0.52, sc: 0.88 },
-          ];
-          const trailCnt = Math.min(asset.ptCount, 14000);
-          for (const tr of trails) {
-            const tt = Math.max(0.0, rv.t + tr.dt);
-            gl.uniform1f(this.uP.uT, tt);
-            gl.uniform1f(this.uP.uPointScale, dpr * tr.sc);
-            gl.uniform1f(this.uP.uTrailFade, tr.fade);
-            gl.drawArrays(gl.POINTS, 0, trailCnt);
-          }
-        }
-        // Main crisp particle cloud
-        gl.uniform1f(this.uP.uT, rv.t);
-        gl.uniform1f(this.uP.uPointScale, dpr);
-        gl.uniform1f(this.uP.uTrailFade, 1.0);
-        gl.drawArrays(gl.POINTS, 0, asset.ptCount);
-      }
-      gl.bindVertexArray(null);
+      this._drawParticlesAndRibbons(vp, activeReveals, darkForFx, dpr, 0.0);
       gl.depthMask(true);
       gl.disable(gl.BLEND);
+
+      // 2-level offscreen HDR Gaussian Bloom pass composited over main scene
+      this._renderParticleBloom(vp, activeReveals, darkForFx, dpr);
     }
 
     if (!includeOverlays) return;
@@ -2300,7 +3633,6 @@ export class Viewer3D {
       }
     };
 
-    // Camera-facing basis for center circle
     const eye = this._eyePos(), fwd = v3norm(v3sub(this.cam.target, eye));
     let camR = v3cross(fwd, [0, 0, 1]); if (v3len(camR) < 1e-4) camR = v3cross(fwd, [0, 1, 0]);
     camR = v3norm(camR); const camU = v3norm(v3cross(camR, fwd));
@@ -2391,45 +3723,50 @@ export class Viewer3D {
   }
 
   _updateHud(vp) {
+    if (!this.hud) return;
     const bboxes = this.getActiveDisplayBboxes();
-    if (!bboxes.length && !this.pendingPt && !this.measurements.length) { this.hud.innerHTML = ''; return; }
-    const rect = this.canvas.getBoundingClientRect(), cw = rect.width, ch = rect.height;
     let html = '';
-    if (this.showBbox && bboxes.length > 0) {
-      const u = ` ${this.unitLabel}`;
-      for (const entry of bboxes) {
-        const b = entry?.bbox;
-        if (!b) continue;
-        const [x0,y0,z0] = b.min, [x1,y1,z1] = b.max;
-        for (const lb of [
-          { pt: [(x0+x1)*0.5, y1, z1], txt: `X: ${((x1-x0)*this.unitScale).toFixed(3)}${u}` },
-          { pt: [x0, (y0+y1)*0.5, z1], txt: `Y: ${((y1-y0)*this.unitScale).toFixed(3)}${u}` },
-          { pt: [x0, y0, (z0+z1)*0.5], txt: `Z: ${((z1-z0)*this.unitScale).toFixed(3)}${u}` },
-        ]) {
-          const sp = projectPt(vp, lb.pt, cw, ch);
-          if (sp && sp.x > -40 && sp.x < cw + 40 && sp.y > -20 && sp.y < ch + 20)
-            html += `<div class="magics-dim-tag" style="transform:translate(${sp.x.toFixed(1)}px,${sp.y.toFixed(1)}px) translate(-50%,-50%)">${lb.txt}</div>`;
+    if (bboxes.length || this.pendingPt || this.measurements.length) {
+      const rect = this.canvas.getBoundingClientRect(), cw = rect.width, ch = rect.height;
+      if (this.showBbox && bboxes.length > 0) {
+        const u = ` ${this.unitLabel}`;
+        for (const entry of bboxes) {
+          const b = entry?.bbox;
+          if (!b) continue;
+          const [x0,y0,z0] = b.min, [x1,y1,z1] = b.max;
+          for (const lb of [
+            { pt: [(x0+x1)*0.5, y1, z1], txt: `X: ${((x1-x0)*this.unitScale).toFixed(3)}${u}` },
+            { pt: [x0, (y0+y1)*0.5, z1], txt: `Y: ${((y1-y0)*this.unitScale).toFixed(3)}${u}` },
+            { pt: [x0, y0, (z0+z1)*0.5], txt: `Z: ${((z1-z0)*this.unitScale).toFixed(3)}${u}` },
+          ]) {
+            const sp = projectPt(vp, lb.pt, cw, ch);
+            if (sp && sp.x > -40 && sp.x < cw + 40 && sp.y > -20 && sp.y < ch + 20)
+              html += `<div class="magics-dim-tag" style="transform:translate(${sp.x.toFixed(1)}px,${sp.y.toFixed(1)}px) translate(-50%,-50%)">${lb.txt}</div>`;
+          }
+        }
+      }
+      if (this.pendingPt) {
+        const sp = projectPt(vp, this.pendingPt, cw, ch);
+        if (sp) html += `<div class="measure-dot" style="transform:translate(${sp.x.toFixed(1)}px,${sp.y.toFixed(1)}px) translate(-50%,-50%)"></div>`;
+      }
+      for (const m of this.measurements) {
+        const sa = projectPt(vp, m.a, cw, ch), sb = projectPt(vp, m.b, cw, ch);
+        const sm = projectPt(vp, [(m.a[0]+m.b[0])*0.5, (m.a[1]+m.b[1])*0.5, (m.a[2]+m.b[2])*0.5], cw, ch);
+        if (sa) html += `<div class="measure-dot" style="transform:translate(${sa.x.toFixed(1)}px,${sa.y.toFixed(1)}px) translate(-50%,-50%)"></div>`;
+        if (sb) html += `<div class="measure-dot" style="transform:translate(${sb.x.toFixed(1)}px,${sb.y.toFixed(1)}px) translate(-50%,-50%)"></div>`;
+        if (sm) {
+          const dist = (v3len(v3sub(m.b, m.a)) * this.unitScale).toFixed(3);
+          const rx = (Math.abs(m.b[0]-m.a[0]) * this.unitScale).toFixed(2);
+          const ry = (Math.abs(m.b[1]-m.a[1]) * this.unitScale).toFixed(2);
+          const rz = (Math.abs(m.b[2]-m.a[2]) * this.unitScale).toFixed(2);
+          html += `<div class="measure-tag" style="transform:translate(${sm.x.toFixed(1)}px,${sm.y.toFixed(1)}px) translate(-50%,-50%)"><b>${dist} ${this.unitLabel}</b><span>ΔX ${rx} · ΔY ${ry} · ΔZ ${rz}</span></div>`;
         }
       }
     }
-    if (this.pendingPt) {
-      const sp = projectPt(vp, this.pendingPt, cw, ch);
-      if (sp) html += `<div class="measure-dot" style="transform:translate(${sp.x.toFixed(1)}px,${sp.y.toFixed(1)}px) translate(-50%,-50%)"></div>`;
+    if (html !== this._lastHudHtml) {
+      this._lastHudHtml = html;
+      this.hud.innerHTML = html;
     }
-    for (const m of this.measurements) {
-      const sa = projectPt(vp, m.a, cw, ch), sb = projectPt(vp, m.b, cw, ch);
-      const sm = projectPt(vp, [(m.a[0]+m.b[0])*0.5, (m.a[1]+m.b[1])*0.5, (m.a[2]+m.b[2])*0.5], cw, ch);
-      if (sa) html += `<div class="measure-dot" style="transform:translate(${sa.x.toFixed(1)}px,${sa.y.toFixed(1)}px) translate(-50%,-50%)"></div>`;
-      if (sb) html += `<div class="measure-dot" style="transform:translate(${sb.x.toFixed(1)}px,${sb.y.toFixed(1)}px) translate(-50%,-50%)"></div>`;
-      if (sm) {
-        const dist = (v3len(v3sub(m.b, m.a)) * this.unitScale).toFixed(3);
-        const rx = (Math.abs(m.b[0]-m.a[0]) * this.unitScale).toFixed(2);
-        const ry = (Math.abs(m.b[1]-m.a[1]) * this.unitScale).toFixed(2);
-        const rz = (Math.abs(m.b[2]-m.a[2]) * this.unitScale).toFixed(2);
-        html += `<div class="measure-tag" style="transform:translate(${sm.x.toFixed(1)}px,${sm.y.toFixed(1)}px) translate(-50%,-50%)"><b>${dist} ${this.unitLabel}</b><span>ΔX ${rx} · ΔY ${ry} · ΔZ ${rz}</span></div>`;
-      }
-    }
-    this.hud.innerHTML = html;
   }
 
   render() {
@@ -2440,7 +3777,10 @@ export class Viewer3D {
     const { vp, viewNrm } = this._buildCamMats(this.cam, this.canvas.width, this.canvas.height, 40);
     this._drawSceneCore(vp, viewNrm, true);
     this._updateHud(vp);
+    this._updateAxisOrb(viewNrm);
   }
+
+  // ===== Offscreen 4x MSAA Export, Clipboard Shot & 96x96 Isolated Thumbnail Renderer =====
 
   /** Render any offscreen view with 4x MSAA FBO and return raw RGBA Uint8Array (bottom-up). */
   _renderOffscreenMsaa(w, h, camSpec, fovDeg, upVec) {
@@ -2483,10 +3823,134 @@ export class Viewer3D {
   }
 
   async exportCurrentShot(savePath, scaleMul = 2) {
-    const w = Math.min(3840, Math.max(1280, Math.round(this.canvas.clientWidth * scaleMul)));
-    const h = Math.min(2160, Math.max(720, Math.round(this.canvas.clientHeight * scaleMul)));
+    const w = Math.min(3840, Math.max(1280, Math.round((this.canvas.clientWidth || 1280) * scaleMul)));
+    const h = Math.min(2160, Math.max(720, Math.round((this.canvas.clientHeight || 720) * scaleMul)));
     const pixels = this._renderOffscreenMsaa(w, h, this.cam, 40, [0, 0, 1]);
     return invoke('save_single_png', packBinaryMeta({ path: savePath, width: w, height: h }, pixels));
+  }
+
+  async exportClipboardShot(scaleMul = 2) {
+    const w = Math.min(3840, Math.max(1280, Math.round((this.canvas.clientWidth || 1280) * scaleMul)));
+    const h = Math.min(2160, Math.max(720, Math.round((this.canvas.clientHeight || 720) * scaleMul)));
+    const pixels = this._renderOffscreenMsaa(w, h, this.cam, 40, [0, 0, 1]);
+    return invoke('copy_rgba_to_clipboard', packBinaryMeta({ width: w, height: h }, pixels));
+  }
+
+  /**
+   * Isolated 96x96 Solid-Clay Thumbnail Renderer:
+   * Loads mesh temporarily (skipping particle generation), renders a clean transparent-RGBA
+   * Top-Front-Left ISO studio preview, converts to PNG Data URL, and frees GPU/Rust memory immediately.
+   */
+  async renderThumbnailDataUrl(path, blenderPath, size = 96) {
+    const sz = Math.max(32, Math.min(256, Math.round(size || 96)));
+    let assetId = null;
+    try {
+      const loaded = await this._loadAssetFromDisk(path, blenderPath, { skipParticles: true });
+      assetId = loaded.assetId;
+      const asset = this.assets.get(assetId);
+      if (!asset) throw new Error('thumbnail asset missing');
+
+      const gl = this.gl;
+      const meta = asset.meta;
+      const ctr = [
+        (meta.bboxMin[0] + meta.bboxMax[0]) * 0.5,
+        (meta.bboxMin[1] + meta.bboxMax[1]) * 0.5,
+        (meta.bboxMin[2] + meta.bboxMax[2]) * 0.5,
+      ];
+      const diag = Math.max(1e-3, Math.hypot(
+        meta.bboxMax[0] - meta.bboxMin[0],
+        meta.bboxMax[1] - meta.bboxMin[1],
+        meta.bboxMax[2] - meta.bboxMin[2],
+      ));
+      const camSpec = { target: ctr, yaw: -Math.PI / 4, pitch: ISO_PITCH, dist: diag * 1.38, ortho: false };
+      const { vp, viewNrm } = this._buildCamMats(camSpec, sz, sz, 38, [0, 0, 1]);
+
+      const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) || 4);
+      const msFbo = gl.createFramebuffer(), msColor = gl.createRenderbuffer(), msDepth = gl.createRenderbuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, msFbo);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, msColor);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGBA8, sz, sz);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, msColor);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, msDepth);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, sz, sz);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, msDepth);
+
+      const resFbo = gl.createFramebuffer(), resColor = gl.createRenderbuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, resFbo);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, resColor);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, sz, sz);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, resColor);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, msFbo);
+      gl.viewport(0, 0, sz, sz);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.disable(gl.BLEND);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthMask(true);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+      const ident4 = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+      const ident3 = new Float32Array([1,0,0, 0,1,0, 0,0,1]);
+      gl.useProgram(this.meshProg);
+      gl.uniformMatrix4fv(this.uM.uMVP, false, vp);
+      gl.uniformMatrix4fv(this.uM.uModel, false, ident4);
+      gl.uniformMatrix3fv(this.uM.uWorldNrm, false, ident3);
+      gl.uniformMatrix3fv(this.uM.uViewNrm, false, viewNrm);
+      gl.uniform1i(this.uM.uMode, 0);
+      gl.uniform3fv(this.uM.uPullDir, [0, 1, 0]);
+      gl.uniform1f(this.uM.uSinDraft, 0.02);
+      gl.uniform1i(this.uM.uHasShadow, 0);
+      gl.uniform1f(this.uM.uDarkBg, 0.0);
+      gl.uniform1f(this.uM.uRevealT, -1.0);
+      gl.uniform1f(this.uM.uRevealDark, 0.0);
+      gl.uniform2f(this.uM.uRevealZ, meta.bboxMin[2], Math.max(1e-4, meta.bboxMax[2] - meta.bboxMin[2]));
+      gl.uniform1i(this.uM.uClipEnabled, 0);
+      gl.uniform4f(this.uM.uClipPlane, 0, 0, -1, 0);
+      gl.uniform1f(this.uM.uSelected, 0.0);
+      gl.uniform3f(this.uM.uPartTint, 1, 1, 1);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.matcapTex); gl.uniform1i(this.uM.uMatCap, 0);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.dummyMoldTex); gl.uniform1i(this.uM.uMoldTex, 1);
+      gl.bindVertexArray(asset.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, asset.vertexCount);
+      gl.bindVertexArray(null);
+
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msFbo);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, resFbo);
+      gl.blitFramebuffer(0, 0, sz, sz, 0, 0, sz, sz, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, resFbo);
+      const raw = new Uint8Array(sz * sz * 4);
+      gl.readPixels(0, 0, sz, sz, gl.RGBA, gl.UNSIGNED_BYTE, raw);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.deleteFramebuffer(msFbo); gl.deleteRenderbuffer(msColor); gl.deleteRenderbuffer(msDepth);
+      gl.deleteFramebuffer(resFbo); gl.deleteRenderbuffer(resColor);
+      gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+
+      if (!this._thumbCanvas) this._thumbCanvas = document.createElement('canvas');
+      this._thumbCanvas.width = sz;
+      this._thumbCanvas.height = sz;
+      const ctx = this._thumbCanvas.getContext('2d');
+      const imgData = ctx.createImageData(sz, sz);
+      const rowBytes = sz * 4;
+      for (let y = 0; y < sz; y++) {
+        const srcOff = (sz - 1 - y) * rowBytes;
+        const dstOff = y * rowBytes;
+        imgData.data.set(raw.subarray(srcOff, srcOff + rowBytes), dstOff);
+      }
+      ctx.putImageData(imgData, 0, 0);
+      return this._thumbCanvas.toDataURL('image/png');
+    } finally {
+      if (assetId) {
+        const a = this.assets.get(assetId);
+        if (a) {
+          this._deleteAssetGpu(a);
+          this.assets.delete(assetId);
+        }
+        invoke('remove_viewer_asset', { assetId }).catch(() => {});
+      }
+    }
   }
 
   /**
@@ -2549,24 +4013,30 @@ export class Viewer3D {
     return invoke('finish_ten_view_export');
   }
 
-  _loop() {
-    requestAnimationFrame(() => this._loop());
-    if (this.glide) {
-      const t = Math.min(1, (performance.now() - this.glide.t0) / this.glide.dur);
-      const e = 1 - Math.pow(1 - t, 3);
-      const { from, to } = this.glide;
-      this.cam.target = from.target.map((v, i) => v + (to.target[i] - v) * e);
-      const dy = ((to.yaw - from.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
-      this.cam.yaw = from.yaw + dy * e;
-      this.cam.pitch = from.pitch + (to.pitch - from.pitch) * e;
-      this.cam.dist = from.dist + (to.dist - from.dist) * e;
-      if (t >= 1) this.glide = null;
-      this.dirty = true;
+  dispose() {
+    if (this._rafId) {
+      cancelAnimationFrame(this._rafId);
+      this._rafId = 0;
     }
-    if (this.layerReveal.size > 0) this.dirty = true;
-    if (this.dirty) {
-      this.dirty = false;
-      this.render();
+    this._ro?.disconnect();
+    window.removeEventListener('resize', this._onWindowResize);
+    window.removeEventListener('mousemove', this._onWindowMouseMove);
+    window.removeEventListener('mouseup', this._onWindowMouseUp);
+    window.removeEventListener('blur', this._onWindowBlur);
+    document.removeEventListener('visibilitychange', this._onVisChange);
+    if (this._orbEl && this._orbEl.parentElement) {
+      this._orbEl.parentElement.removeChild(this._orbEl);
+      this._orbEl = null;
+    }
+    this._disposeBloomFbos();
+    const gl = this.gl;
+    for (const [, a] of this.assets.entries()) this._deleteAssetGpu(a);
+    this.assets.clear();
+    for (const b of [this.lineVbo, this.gizmoTriVbo]) if (b) gl.deleteBuffer(b);
+    for (const v of [this.lineVao, this.gizmoTriVao, this.emptyVao]) if (v) gl.deleteVertexArray(v);
+    for (const t of [this.matcapTex, this.dummyMoldTex]) if (t) gl.deleteTexture(t);
+    for (const p of [this.meshProg, this.lineProg, this.ptProg, this.ribbonProg, this.blurProg, this.compProg, this.gridProg]) {
+      if (p) gl.deleteProgram(p);
     }
   }
 }
