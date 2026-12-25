@@ -18,7 +18,7 @@ import {
 
 const MODEL_EXTS = ['stl', 'obj', 'glb', 'gltf', 'fbx', 'ply', 'usd', 'usdc', 'usda', 'usdz', 'abc', 'blend', '3mf'];
 const VIEWER_EXTS = [...MODEL_EXTS, 'stp', 'step', 'igs', 'iges', 'brep'];
-const APP_VERSION = '5.3.0';
+const APP_VERSION = '5.3.1';
 const $ = (id) => document.getElementById(id);
 const rows = new Map();
 
@@ -2190,21 +2190,28 @@ function bindAllEvents() {
 
   bindAllEvents();
   try { st.cfg = { ...st.cfg, ...(await invoke('load_settings')) }; } catch {}
-  applyCfg(st.cfg);
-  switchPage('viewer');
-  try { const i = await invoke('detect_blender', { preferredPath: st.cfg.blender_path || null }); setBlender(i); log(i.valid ? `就绪：检测到 ${i.version}` : i.message, i.valid ? '' : 'err'); if (i.valid) loadMatCapsOnce(true); } catch (e) { log(`检测 Blender 失败: ${e}`, 'err'); }
-  await listen('decimate-event', (e) => onDecimateEvent(e.payload));
-  await listen('blend-render-event', (e) => onBlendRenderEvent(e.payload));
-  await getCurrentWebview().onDragDropEvent(({ payload: p }) => {
-    const over = p.type === 'over' || p.type === 'enter';
-    const ovId = st.page === 'viewer' ? 'viewer-drop-overlay' : (st.page === 'render' ? 'r-drop-overlay' : (st.page === 'fbx' ? 'fbx-drop-overlay' : 'drop-overlay'));
-    $(ovId)?.classList.toggle('hidden', !over);
-    if (p.type === 'drop') {
-      if (st.page === 'render') { if (!st.renderRunning) addBlendRenderPaths(p.paths); }
-      else if (st.page === 'fbx') { const b = p.paths.find((x) => x.toLowerCase().endsWith('.blend')); if (b && !st.fbx.busy) setFbxSource(b); }
-      else if (!st.running) addPaths(p.paths);
-    }
-  });
+  try { applyCfg(st.cfg); } catch (e) { console.error('applyCfg error:', e); }
+  try { switchPage('viewer'); } catch (e) { console.error('switchPage viewer error:', e); showToast(`3D init: ${e}`, 'error', 4000); }
+  try {
+    const i = await invoke('detect_blender', { preferredPath: st.cfg.blender_path || null });
+    setBlender(i);
+    log(i.valid ? `就绪：检测到 ${i.version}` : i.message, i.valid ? '' : 'err');
+    if (i.valid) loadMatCapsOnce(true);
+  } catch (e) { log(`检测 Blender 失败: ${e}`, 'err'); }
+  try { await listen('decimate-event', (e) => onDecimateEvent(e.payload)); } catch {}
+  try { await listen('blend-render-event', (e) => onBlendRenderEvent(e.payload)); } catch {}
+  try {
+    await getCurrentWebview().onDragDropEvent(({ payload: p }) => {
+      const over = p.type === 'over' || p.type === 'enter';
+      const ovId = st.page === 'viewer' ? 'viewer-drop-overlay' : (st.page === 'render' ? 'r-drop-overlay' : (st.page === 'fbx' ? 'fbx-drop-overlay' : 'drop-overlay'));
+      $(ovId)?.classList.toggle('hidden', !over);
+      if (p.type === 'drop') {
+        if (st.page === 'render') { if (!st.renderRunning) addBlendRenderPaths(p.paths); }
+        else if (st.page === 'fbx') { const b = p.paths.find((x) => x.toLowerCase().endsWith('.blend')); if (b && !st.fbx.busy) setFbxSource(b); }
+        else if (!st.running) addPaths(p.paths);
+      }
+    });
+  } catch (e) { console.error('onDragDropEvent error:', e); }
   renderTable(); renderBlendList(); syncRenderModeUI(); syncFbxUI(); refreshLanPeers();
   requestAnimationFrame(() => updateLiquidSegments());
   setInterval(() => { if (st.page === 'render' && !st.renderRunning) refreshLanPeers(); }, 3000);

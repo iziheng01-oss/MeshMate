@@ -367,7 +367,10 @@ ${PARTICLE_MOTION_GLSL}
 void main() {
   float tEval = aSide > 0.5 ? max(-0.04, uT - 0.035) : uT;
   ParticleEval peHead = evalParticle(aPosH, aSeeds, uT, uRadius);
-  ParticleEval pe = aSide > 0.5 ? evalParticle(aPosH, aSeeds, tEval, uRadius) : peHead;
+  ParticleEval pe = peHead;
+  if (aSide > 0.5) {
+    pe = evalParticle(aPosH, aSeeds, tEval, uRadius);
+  }
 
   gl_Position = uMVP * vec4(pe.pos, 1.0);
   vSide = aSide;
