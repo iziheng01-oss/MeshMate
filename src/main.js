@@ -18,7 +18,7 @@ import {
 
 const MODEL_EXTS = ['stl', 'obj', 'glb', 'gltf', 'fbx', 'ply', 'usd', 'usdc', 'usda', 'usdz', 'abc', 'blend', '3mf'];
 const VIEWER_EXTS = [...MODEL_EXTS, 'stp', 'step', 'igs', 'iges', 'brep'];
-const APP_VERSION = '5.3.2';
+const APP_VERSION = '5.3.3';
 const $ = (id) => document.getElementById(id);
 const rows = new Map();
 
@@ -60,6 +60,7 @@ const st = {
     point_cloud_fx: true, point_cloud_style: 'adaptive', point_cloud_speed: 'standard', point_cloud_orbit: true,
     camera_inertia: true, zoom_to_mouse: true, auto_fade_toolbar: true,
     show_floor_grid: false, random_part_color: false,
+    shading_mode: 'auto', auto_smooth_deg: 42,
     lan_worker_enabled: false, lan_worker_pin: '',
     github_repo: '',
     hotkeys: { ...DEFAULT_HOTKEYS },
@@ -93,7 +94,21 @@ const getHk = (a) => st.cfg.hotkeys?.[a] || DEFAULT_HOTKEYS[a] || '';
 const syncHotkeyLabels = () => document.querySelectorAll('[data-hk]').forEach((el) => (el.textContent = prettyKey(getHk(el.dataset.hk))));
 const canItemRustOnly = (it) => (it.isMerged || structVal() === 'join') && ['stl', 'same'].includes($('sel-format').value) && itemPaths(it).every((p) => p.toLowerCase().endsWith('.stl'));
 const canRunWithoutBlender = (targets) => targets.length > 0 && targets.every(canItemRustOnly);
-const locate = (p) => p && invoke('open_in_explorer', { path: p }).catch((e) => log(String(e), 'err'));
+const locate = (p) => {
+  if (!p) return;
+  invoke('open_in_explorer', { path: p })
+    .then((res) => {
+      if (res?.fallbackParent) {
+        const msg = t('toast.locateFallbackParent', { dir: res.opened || '' });
+        showToast(msg, 'warn', 3200);
+        log(msg, 'err');
+      }
+    })
+    .catch((e) => {
+      showToast(String(e), 'error', 3000);
+      log(String(e), 'err');
+    });
+};
 
 function writeLog(bodyId, statusId, msg, kind = '') {
   const b = $(bodyId), d = document.createElement('div');
@@ -505,6 +520,7 @@ function ensureViewer() {
   syncInteractionOptionsToViewer();
   viewer.setShowFloorGrid?.(!!st.cfg.show_floor_grid);
   viewer.setRandomPartColor?.(!!st.cfg.random_part_color);
+  viewer.setShadingMode?.(st.cfg.shading_mode || 'auto', st.cfg.auto_smooth_deg ?? 42);
   return viewer;
 }
 
@@ -888,6 +904,8 @@ const collectCfg = () => ({
   auto_fade_toolbar: $('chk-auto-fade-tb') ? $('chk-auto-fade-tb').checked : (st.cfg.auto_fade_toolbar !== false),
   show_floor_grid: !!st.cfg.show_floor_grid,
   random_part_color: !!st.cfg.random_part_color,
+  shading_mode: st.cfg.shading_mode || 'auto',
+  auto_smooth_deg: Number.isFinite(Number(st.cfg.auto_smooth_deg)) ? Math.max(0, Math.min(180, Number(st.cfg.auto_smooth_deg))) : 42,
   lan_worker_enabled: $('r-chk-lan-host').checked, lan_worker_pin: $('r-inp-host-pin').value.trim(),
   github_repo: ($('inp-github-repo')?.value ?? st.cfg.github_repo ?? '').trim(),
   hotkeys: { ...DEFAULT_HOTKEYS, ...(st.cfg.hotkeys || {}) },
@@ -932,6 +950,8 @@ const applyCfg = (c) => {
   st.cfg.auto_fade_toolbar = c.auto_fade_toolbar !== false;
   st.cfg.show_floor_grid = !!c.show_floor_grid;
   st.cfg.random_part_color = !!c.random_part_color;
+  st.cfg.shading_mode = ['auto', 'smooth', 'flat'].includes(c.shading_mode) ? c.shading_mode : 'auto';
+  st.cfg.auto_smooth_deg = Number.isFinite(Number(c.auto_smooth_deg)) ? Math.max(0, Math.min(180, Number(c.auto_smooth_deg))) : 42;
   st.cfg.hotkeys = { ...DEFAULT_HOTKEYS, ...(c.hotkeys || {}) };
 
   setTheme(c.theme || 'light');
@@ -939,8 +959,10 @@ const applyCfg = (c) => {
   setUiMode(st.cfg.ui_mode);
   $('v-btn-grid')?.classList.toggle('active', st.cfg.show_floor_grid);
   if ($('v-chk-rand-color')) $('v-chk-rand-color').checked = st.cfg.random_part_color;
+  syncShadingUI();
   viewer?.setShowFloorGrid?.(st.cfg.show_floor_grid);
   viewer?.setRandomPartColor?.(st.cfg.random_part_color);
+  viewer?.setShadingMode?.(st.cfg.shading_mode, st.cfg.auto_smooth_deg);
   syncPointCloudOptionsToViewer();
   syncInteractionOptionsToViewer();
   applyLanguage(st.cfg.language);
@@ -1394,6 +1416,7 @@ function ensureGrayOffscreenViewer() {
   grayOffscreenViewer = new Viewer3D(c, hud, {});
   grayOffscreenViewer.setPointCloudOptions?.({ enabled: false });
   grayOffscreenViewer.setShowAxisOrb?.(false);
+  grayOffscreenViewer.setShadingMode?.(st.cfg.shading_mode || 'auto', st.cfg.auto_smooth_deg ?? 42);
   return grayOffscreenViewer;
 }
 
@@ -1716,6 +1739,29 @@ function actionToggleClip() {
   applyClipState({ notify: true });
 }
 
+function syncShadingUI() {
+  const m = st.cfg.shading_mode || 'auto';
+  const deg = Math.round((Number.isFinite(Number(st.cfg.auto_smooth_deg)) ? Number(st.cfg.auto_smooth_deg) : 42) * 10) / 10;
+  $('v-pop-disp')?.querySelectorAll('[data-shade]').forEach((b) => b.classList.toggle('active', b.dataset.shade === m));
+  if ($('v-shade-deg')) $('v-shade-deg').value = deg;
+  $('v-shade-deg-wrap')?.classList.toggle('disabled', m !== 'auto');
+}
+
+function actionSetShading(mode, deg = st.cfg.auto_smooth_deg, { toast = false } = {}) {
+  const m = ['auto', 'smooth', 'flat'].includes(mode) ? mode : 'auto';
+  const d = Math.max(0, Math.min(180, Number.isFinite(Number(deg)) ? Number(deg) : 42));
+  st.cfg.shading_mode = m;
+  st.cfg.auto_smooth_deg = d;
+  syncShadingUI();
+  ensureViewer().setShadingMode?.(m, d);
+  grayOffscreenViewer?.setShadingMode?.(m, d);
+  scheduleSave();
+  if (toast) {
+    const key = m === 'smooth' ? 'toast.shadeSmooth' : (m === 'flat' ? 'toast.shadeFlat' : 'toast.shadeAuto');
+    showToast(t(key, { deg: Math.round(d * 10) / 10 }), 'info');
+  }
+}
+
 function actionToggleRandColor(forced = null) {
   const next = typeof forced === 'boolean' ? forced : !st.cfg.random_part_color;
   st.cfg.random_part_color = next;
@@ -1757,6 +1803,9 @@ function getCommandList() {
     { label: t('v.dispMatcap'), category: t('cmd.catDisplay'), keywords: 'matcap clay solid 快照 灰模', icon: CMD_IC.spark, run: toViewer(() => document.querySelector('#v-pop-disp [data-disp="matcap"]')?.click()) },
     { label: t('v.dispMatcapWire'), category: t('cmd.catDisplay'), keywords: 'wireframe shaded 线框 渲染', icon: CMD_IC.spark, run: toViewer(() => document.querySelector('#v-pop-disp [data-disp="matcap_wire"]')?.click()) },
     { label: t('v.dispWire'), category: t('cmd.catDisplay'), keywords: 'wireframe 纯线框', icon: CMD_IC.spark, run: toViewer(() => document.querySelector('#v-pop-disp [data-disp="wire"]')?.click()) },
+    { label: t('cmd.shadeSmooth'), category: t('cmd.catDisplay'), keywords: 'smooth shading normal 平滑 着色 光滑', icon: CMD_IC.spark, state: st.cfg.shading_mode === 'smooth' ? t('cmd.stateOn') : '', run: toViewer(() => actionSetShading('smooth', st.cfg.auto_smooth_deg, { toast: true })) },
+    { label: t('cmd.shadeFlat'), category: t('cmd.catDisplay'), keywords: 'flat faceted shading 平整 硬边 面片 着色', icon: CMD_IC.spark, state: st.cfg.shading_mode === 'flat' ? t('cmd.stateOn') : '', run: toViewer(() => actionSetShading('flat', st.cfg.auto_smooth_deg, { toast: true })) },
+    { label: t('cmd.shadeAuto'), category: t('cmd.catDisplay'), keywords: 'auto smooth angle crease 自动平滑 锐边 角度', icon: CMD_IC.spark, state: st.cfg.shading_mode === 'auto' ? `${st.cfg.auto_smooth_deg ?? 42}°` : '', run: toViewer(() => actionSetShading('auto', st.cfg.auto_smooth_deg, { toast: true })) },
     { label: t('cmd.toggleRandColor'), category: t('cmd.catDisplay'), keywords: 'random part color morandi 随机 分色 莫兰迪', icon: CMD_IC.spark, state: onOff(st.cfg.random_part_color), run: toViewer(() => actionToggleRandColor()) },
     { label: t('cmd.toggleGrid'), category: t('cmd.catDisplay'), keywords: 'floor grid axis 地面 网格 坐标轴', icon: CMD_IC.grid, state: onOff(st.cfg.show_floor_grid), run: toViewer(actionToggleGrid) },
     { label: t('cmd.toggleClip'), category: t('cmd.catDisplay'), keywords: 'clip section cut slice 剖切 截面', icon: CMD_IC.clip, state: onOff(st.clip.enabled), run: toViewer(actionToggleClip) },
@@ -1956,6 +2005,11 @@ function bindAllEvents() {
   };
   $('v-clip-flip').onclick = () => { st.clip.flip = !st.clip.flip; applyClipState(); };
   $('v-clip-close').onclick = () => { st.clip.enabled = false; applyClipState({ notify: true }); };
+  $('v-pop-disp').querySelectorAll('[data-shade]').forEach((b) => (b.onclick = () => actionSetShading(b.dataset.shade, st.cfg.auto_smooth_deg, { toast: true })));
+  $('v-shade-deg').onchange = () => {
+    const deg = Math.max(0, Math.min(180, Number($('v-shade-deg').value)));
+    actionSetShading('auto', Number.isFinite(deg) ? deg : 42, { toast: true });
+  };
   $('v-chk-rand-color').onchange = () => actionToggleRandColor($('v-chk-rand-color').checked);
 
   $('v-slot-orig').onclick = () => { applyCompareSplit(false, st.compareSplitX); viewer?.switchCompare('orig'); };

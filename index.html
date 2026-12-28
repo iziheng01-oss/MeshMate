@@ -481,6 +481,17 @@
                 <button class="m3-chip" data-disp="matcap_wire" data-i18n="v.dispMatcapWire">渲染&amp;线框</button>
                 <button class="m3-chip" data-disp="wire" data-i18n="v.dispWire">纯线框</button>
               </div>
+              <div class="v-pop-title" style="margin-top:7px" data-i18n="v.shadeTitle">着色光滑</div>
+              <div class="v-shade-row">
+                <div class="v-disp-modes v-shade-modes">
+                  <button class="m3-chip" data-shade="smooth" data-i18n="v.shadeSmooth">平滑</button>
+                  <button class="m3-chip" data-shade="flat" data-i18n="v.shadeFlat">平整</button>
+                  <button class="m3-chip active" data-shade="auto" data-i18n="v.shadeAuto">自动平滑</button>
+                </div>
+                <label id="v-shade-deg-wrap" class="v-shade-ang" data-i18n-title="v.shadeDegTitle" title="自动平滑锐边角度阈值 (0°~180°)">
+                  <input id="v-shade-deg" type="number" min="0" max="180" step="1" value="42" />°
+                </label>
+              </div>
               <label class="v-pop-chk v-rand-color-row">
                 <input id="v-chk-rand-color" type="checkbox" />
                 <span data-i18n="v.randPartColor">随机分色（多部件莫兰迪色）</span>

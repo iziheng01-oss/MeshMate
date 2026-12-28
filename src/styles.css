@@ -532,6 +532,13 @@ button:disabled { opacity: 0.4; cursor: default; transform: none !important; }
 .v-pop-export { min-width: 248px; right: 0; left: auto; }
 .v-pop-title { font-size: 11.5px; font-weight: 600; color: var(--md-on-surf-var); margin-bottom: 6px; }
 .v-disp-modes { display: flex; gap: 5px; }
+.v-shade-row { display: flex; align-items: center; gap: 6px; }
+.v-shade-modes { flex: 1; }
+.v-shade-modes .m3-chip { padding: 4px 7px; font-size: 11px; flex: 1; justify-content: center; }
+.v-shade-ang { display: inline-flex; align-items: center; gap: 2px; font-size: 11.5px; font-weight: 600; color: var(--md-on-surf-var); flex-shrink: 0; transition: opacity .15s; }
+.v-shade-ang.disabled { opacity: .42; pointer-events: none; }
+.v-shade-ang input { width: 42px; height: 24px; padding: 0 4px; border: 1px solid var(--md-outline); border-radius: 7px; background: var(--md-surf-lowest); color: var(--md-on-surface); text-align: right; font: 600 11.5px var(--font-ui); outline: none; }
+.v-shade-ang input:focus { border-color: var(--md-primary); }
 .v-rand-color-row { margin-top: 6px; padding: 5px 8px; border-radius: 9px; background: var(--md-surf-low); }
 .v-pop-item { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 10px; border: none; border-radius: 8px; background: transparent; color: var(--md-on-surface); font: 500 12px var(--font-ui); cursor: pointer; text-align: left; }
 .v-pop-item span { font-size: 11px; color: var(--md-muted); }

@@ -73,7 +73,14 @@ pub fn format_bytes_short(n: u64) -> String {
 
 pub fn canonical_clean_path(p: &Path) -> PathBuf {
     let abs = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    abs.to_string_lossy().strip_prefix(r"\\?\").map(PathBuf::from).unwrap_or(abs)
+    let s = abs.to_string_lossy();
+    if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{unc}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        abs
+    }
 }
 
 pub fn resolve_output_path(

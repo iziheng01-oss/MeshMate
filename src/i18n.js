@@ -180,6 +180,11 @@ const EN = {
   'v.dispMatcap': 'MatCap',
   'v.dispMatcapWire': 'Shaded + Wire',
   'v.dispWire': 'Wireframe',
+  'v.shadeTitle': 'Surface Shading',
+  'v.shadeSmooth': 'Smooth',
+  'v.shadeFlat': 'Flat',
+  'v.shadeAuto': 'Auto Smooth',
+  'v.shadeDegTitle': 'Auto Smooth crease angle threshold (0°–180°)',
   'v.randPartColor': 'Random Morandi Part Colors',
   'v.mcTitle': 'Blender MatCaps',
   'v.bgMenu': 'BG',
@@ -336,6 +341,9 @@ const EN = {
   'cmd.toggleClip': 'Toggle Real-Time Section Cut',
   'cmd.toggleTurntable': 'Toggle 360° Turntable Spin',
   'cmd.toggleRandColor': 'Toggle Random Morandi Part Colors',
+  'cmd.shadeSmooth': 'Shade Smooth (180°)',
+  'cmd.shadeFlat': 'Shade Flat (Faceted)',
+  'cmd.shadeAuto': 'Shade Auto Smooth',
   'cmd.copyShot': 'Copy 2× HD Screenshot to Clipboard',
   'cmd.exp10Ortho': 'Export Ortho 10-View Sheet (9177×5162)',
   'cmd.exp10Persp': 'Export 50mm Persp 10-View Sheet',
@@ -590,6 +598,10 @@ const EN = {
   'toast.themeDark': 'Dark Theme + Pure Black Canvas',
   'toast.themeLight': 'Light Theme + Pure White Canvas',
   'toast.triTipHeader': 'Visible Scene Triangles: {total}',
+  'toast.shadeSmooth': 'Shading: Smooth',
+  'toast.shadeFlat': 'Shading: Flat',
+  'toast.shadeAuto': 'Shading: Auto Smooth ({deg}°)',
+  'toast.locateFallbackParent': 'File was moved or deleted — opened parent folder: {dir}',
 };
 
 const ZH = {
@@ -811,6 +823,13 @@ const ZH = {
   'toast.themeDark': '深色主题 · 画布同步纯黑',
   'toast.themeLight': '浅色主题 · 画布同步纯白',
   'toast.triTipHeader': '当前可见总面数：{total}',
+  'toast.shadeSmooth': '已切换为平滑着色 (Smooth)',
+  'toast.shadeFlat': '已切换为平整着色 (Flat)',
+  'toast.shadeAuto': '已切换为自动平滑 ({deg}°)',
+  'toast.locateFallbackParent': '原文件已移动或删除，已打开所在目录：{dir}',
+  'cmd.shadeSmooth': '平滑着色 (Smooth)',
+  'cmd.shadeFlat': '平整着色 (Flat)',
+  'cmd.shadeAuto': '自动平滑着色 (Auto Smooth)',
 
   // Dynamic t() keys shared with HTML (prevents English fallback in Ctrl+K & runtime tooltips!)
   'vl.multiDimsTitle': '已选模型独立尺寸',

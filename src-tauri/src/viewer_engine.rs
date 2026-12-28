@@ -254,17 +254,18 @@ impl FlatBvh {
 }
 
 impl ViewerMesh {
-    pub fn from_raw_positions(raw_pos: Vec<[f32; 3]>, format: String, name: String, file_bytes: u64) -> Result<Self, String> {
-        // Finite Geometry Invariant: filter out any triangle with NaN/Inf vertices so bbox & BVH are always finite.
-        let mut pos = Vec::with_capacity(raw_pos.len());
-        for ch in raw_pos.chunks_exact(3) {
-            if ch.iter().all(|p| p[0].is_finite() && p[1].is_finite() && p[2].is_finite()) {
-                pos.push(ch[0]); pos.push(ch[1]); pos.push(ch[2]);
-            }
-        }
+    /// Compute per-corner vertex normals for `"flat"`, `"smooth"`, or `"auto"` (crease angle in degrees).
+    pub fn compute_normals_for_mode(pos: &[[f32; 3]], mode: &str, auto_deg: f32) -> Vec<[f32; 3]> {
         let tri_count = pos.len() / 3;
-        if tri_count == 0 { return Err("模型不包含有效三角面".into()); }
-        let (mut bmin, mut bmax) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+        if tri_count == 0 { return Vec::new(); }
+        if mode == "flat" {
+            let mut nrm = Vec::with_capacity(pos.len());
+            for i in 0..tri_count {
+                let fn_ = norm(cross(sub(pos[i*3+1], pos[i*3]), sub(pos[i*3+2], pos[i*3])));
+                nrm.push(fn_); nrm.push(fn_); nrm.push(fn_);
+            }
+            return nrm;
+        }
         // Single-pass smooth vertex normal accumulation (1 hash lookup per corner + 1 sqrt per unique vertex!)
         let mut face_nrm = Vec::with_capacity(tri_count);
         let mut vmap: HashMap<(i64, i64, i64), u32, BuildHasherDefault<FxH>> =
@@ -276,10 +277,6 @@ impl ViewerMesh {
             let cr = cross(sub(b, a), sub(c, a));
             face_nrm.push(norm(cr));
             for p in [a, b, c] {
-                for k in 0..3 {
-                    if p[k] < bmin[k] { bmin[k] = p[k]; }
-                    if p[k] > bmax[k] { bmax[k] = p[k]; }
-                }
                 let key = ((p[0] as f64 * 1e5).round() as i64, (p[1] as f64 * 1e5).round() as i64, (p[2] as f64 * 1e5).round() as i64);
                 let vid = *vmap.entry(key).or_insert_with(|| { let id = vsums.len() as u32; vsums.push([0.0; 3]); id });
                 let acc = &mut vsums[vid as usize];
@@ -288,7 +285,9 @@ impl ViewerMesh {
             }
         }
         for v in &mut vsums { *v = norm(*v); }
-        let cos_crease: f32 = 42.0_f32.to_radians().cos();
+        let full_smooth = mode == "smooth";
+        let deg = if auto_deg.is_finite() { auto_deg.clamp(0.0, 180.0) } else { 42.0 };
+        let cos_crease: f32 = if full_smooth || deg >= 179.99 { -2.0 } else if deg <= 0.01 { 2.0 } else { deg.to_radians().cos() };
         let mut nrm = Vec::with_capacity(pos.len());
         for i in 0..tri_count {
             let fn_ = face_nrm[i];
@@ -297,6 +296,40 @@ impl ViewerMesh {
                 nrm.push(if dot(vn, fn_) >= cos_crease { vn } else { fn_ });
             }
         }
+        nrm
+    }
+
+    /// Recompute normals in-place and return packed little-endian Float32 [nx,ny,nz] bytes (12B/vert).
+    pub fn recompute_normals(&mut self, mode: &str, auto_deg: f32) -> Vec<u8> {
+        self.nrm = Self::compute_normals_for_mode(&self.pos, mode, auto_deg);
+        let mut out = Vec::with_capacity(self.nrm.len() * 12);
+        let mut rec = [0u8; 12];
+        for n in &self.nrm {
+            rec[0..4].copy_from_slice(&n[0].to_le_bytes());
+            rec[4..8].copy_from_slice(&n[1].to_le_bytes());
+            rec[8..12].copy_from_slice(&n[2].to_le_bytes());
+            out.extend_from_slice(&rec);
+        }
+        out
+    }
+
+    pub fn from_raw_positions(raw_pos: Vec<[f32; 3]>, format: String, name: String, file_bytes: u64) -> Result<Self, String> {
+        // Finite Geometry Invariant: filter out any triangle with NaN/Inf vertices so bbox & BVH are always finite.
+        let mut pos = Vec::with_capacity(raw_pos.len());
+        let (mut bmin, mut bmax) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+        for ch in raw_pos.chunks_exact(3) {
+            if ch.iter().all(|p| p[0].is_finite() && p[1].is_finite() && p[2].is_finite()) {
+                for &p in ch {
+                    for k in 0..3 {
+                        if p[k] < bmin[k] { bmin[k] = p[k]; }
+                        if p[k] > bmax[k] { bmax[k] = p[k]; }
+                    }
+                    pos.push(p);
+                }
+            }
+        }
+        if pos.len() < 3 { return Err("模型不包含有效三角面".into()); }
+        let nrm = Self::compute_normals_for_mode(&pos, "auto", 42.0);
         let bvh = FlatBvh::build(&pos);
         Ok(Self { pos, nrm, bbox_min: bmin, bbox_max: bmax, bvh, format, file_bytes, name })
     }

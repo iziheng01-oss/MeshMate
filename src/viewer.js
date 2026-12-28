@@ -111,9 +111,11 @@ in float vLocalH;
 in vec3 vLocalP;
 in vec3 vWorldPos;
 flat in int vTriId;
+uniform mat3 uViewNrm;
 uniform sampler2D uMatCap;
 uniform sampler2D uMoldTex;
 uniform int uMode;        // 0=matcap, 1=matcap+wire, 2=wire, 3=moldcheck, 4=moldcheck+wire
+uniform int uFlatShading; // 0=smooth/auto vertex normals, 1=exact GPU flat face normals
 uniform vec3 uPullDir;
 uniform float uSinDraft;
 uniform int uHasShadow;
@@ -142,14 +144,24 @@ void main() {
     revealCrest = exp(-pow(distFront / 0.018, 2.0)) * fadeTail;
   }
 
+  vec3 wn = normalize(vWorldNrm);
   vec3 vn = normalize(vViewNrm);
-  if (!gl_FrontFacing) vn = -vn;
+  if (uFlatShading == 1) {
+    vec3 fwn = cross(dFdx(vWorldPos), dFdy(vWorldPos));
+    float fl = length(fwn);
+    if (fl > 1e-10) {
+      fwn /= fl;
+      // Preserve triangle winding orientation for accurate MoldCheck pull direction
+      if (dot(fwn, wn) < 0.0) fwn = -fwn;
+      wn = fwn;
+      vn = normalize(uViewNrm * wn);
+    }
+  }
+  if (!gl_FrontFacing) { wn = -wn; vn = -vn; }
   vec2 mcUV = clamp(vn.xy * 0.49 + 0.5, 0.005, 0.995);
   vec3 col = texture(uMatCap, mcUV).rgb;
 
   if (uMode == 3 || uMode == 4) {
-    vec3 wn = normalize(vWorldNrm);
-    if (!gl_FrontFacing) wn = -wn;
     float dp = dot(wn, uPullDir);
     vec3 cFront = vec3(0.66, 0.60, 0.86);
     vec3 cZero  = vec3(0.96, 0.66, 0.24);
@@ -197,12 +209,19 @@ void main() {
     float fres = pow(1.0 - max(abs(vn.z), 0.0), 1.65);
     float iridPhase = vLocalH * 11.0 + uRevealT * 9.0 + dot(vn.xy, vec2(2.4, -1.8));
     vec3 iridDark  = vec3(0.42, 0.84, 1.0) * 0.55 + (0.5 + 0.5 * cos(iridPhase + vec3(0.0, 1.7, 3.6))) * 0.65;
-    vec3 iridLight = vec3(0.18, 0.42, 0.96) * 0.55 + (0.5 + 0.5 * cos(iridPhase + vec3(0.4, 2.0, 4.1))) * 0.45;
+    // Deep royal sapphire + amethyst violet + burnished gold crest for razor-sharp contrast on white canvas!
+    vec3 iridLight = mix(vec3(0.06, 0.22, 0.84), vec3(0.48, 0.14, 0.86), 0.5 + 0.5 * sin(iridPhase))
+                   + vec3(0.32, 0.16, 0.0) * (0.5 + 0.5 * cos(iridPhase * 1.35 + 1.2));
     vec3 rimCol = uRevealDark > 0.5 ? iridDark : iridLight;
     float sparkHash = fract(sin(dot(floor(gl_FragCoord.xy * 0.5), vec2(127.1, 311.7)) + floor(uRevealT * 42.0) * 19.19) * 43758.5453);
     float sparkle = pow(sparkHash, 14.0) * revealCrest * 1.8;
-    float mixAmt = clamp(revealGlow * (0.34 + 0.48 * fres) + revealCrest * 0.42, 0.0, 0.92);
-    col = mix(col, rimCol, mixAmt) + vec3(1.0, 0.96, 0.88) * sparkle * (uRevealDark > 0.5 ? 1.15 : 0.65);
+    float mixAmt = clamp(revealGlow * (uRevealDark > 0.5 ? (0.34 + 0.48 * fres) : (0.48 + 0.46 * fres)) + revealCrest * (uRevealDark > 0.5 ? 0.42 : 0.58), 0.0, 0.94);
+    if (uRevealDark > 0.5) {
+      col = mix(col, rimCol, mixAmt) + vec3(1.0, 0.96, 0.88) * sparkle * 1.15;
+    } else {
+      col = mix(col, rimCol, mixAmt);
+      col = mix(col, vec3(0.96, 0.46, 0.04), clamp(sparkle * 0.95, 0.0, 0.88));
+    }
   }
   fragColor = vec4(col, 1.0);
 }`;
@@ -277,12 +296,13 @@ vec3 evalParticleColor(vec4 aSeeds, float hot, float power, float darkMode) {
     tint = mix(tint, vec3(1.0, 0.85, 0.52), hot * 0.82 + power * 0.35);
     return tint * (0.95 + power * 1.05 + hot * 0.95);
   } else {
-    vec3 cIndigo = mix(vec3(0.14, 0.28, 0.88), vec3(0.02, 0.58, 0.86), s0);
-    vec3 cViolet = mix(vec3(0.40, 0.24, 0.88), vec3(0.06, 0.68, 0.80), s1);
-    vec3 cGold   = mix(vec3(0.94, 0.48, 0.06), vec3(0.98, 0.66, 0.14), s0);
-    vec3 tint = mix(cIndigo, cViolet, smoothstep(0.25, 0.75, s2));
-    tint = mix(tint, cGold, smoothstep(0.76, 0.96, s3) * 0.85 + hot * 0.82);
-    return mix(tint, vec3(0.08, 0.34, 0.96), power * 0.35);
+    // High-contrast jewel-prism palette for pure white canvas: Deep Sapphire + Amethyst Indigo + Burnished Gold!
+    vec3 cSapphire = mix(vec3(0.04, 0.18, 0.80), vec3(0.00, 0.42, 0.86), s0);
+    vec3 cAmethyst = mix(vec3(0.40, 0.10, 0.84), vec3(0.18, 0.16, 0.78), s1);
+    vec3 cGold     = mix(vec3(0.90, 0.34, 0.02), vec3(0.98, 0.54, 0.04), s0);
+    vec3 tint = mix(cSapphire, cAmethyst, smoothstep(0.24, 0.76, s2));
+    tint = mix(tint, cGold, smoothstep(0.74, 0.95, s3) * 0.88 + hot * 0.86);
+    return mix(tint, vec3(0.06, 0.24, 0.88), power * 0.38);
   }
 }
 `;
@@ -298,6 +318,7 @@ uniform float uPointScale;
 uniform float uDarkMode;
 uniform float uTrailFade;
 uniform float uBloomBoost;
+uniform float uEnergyScale;
 out vec3 vCol;
 out float vAlpha;
 out float vSpark;
@@ -312,17 +333,17 @@ void main() {
   float fadeOut = 1.0 - smoothstep(pe.when - 0.005, pe.when + 0.125, uT);
   float fadeIn = smoothstep(-0.02, 0.06, uT);
 
-  vCol = evalParticleColor(aSeeds, pe.hot, power, uDarkMode) * (1.0 + uBloomBoost * (0.45 + pe.hot * 0.75 + pe.giant * 0.9));
+  vCol = evalParticleColor(aSeeds, pe.hot, power, uDarkMode) * (1.0 + uBloomBoost * (0.42 + pe.hot * 0.70 + pe.giant * 0.85));
   vSpark = clamp(pe.hot * 0.95 + pe.giant * 1.45 + power * pe.hot * 0.6, 0.0, 1.5);
 
   if (uDarkMode > 0.5) {
-    vAlpha = clamp((0.28 + 0.68 * pow(pe.s4, 1.4) + pe.hot * 0.45) * glitter * fadeOut * fadeIn * uTrailFade, 0.0, 1.0);
+    vAlpha = clamp((0.28 + 0.68 * pow(pe.s4, 1.4) + pe.hot * 0.45) * glitter * fadeOut * fadeIn * uTrailFade * uEnergyScale, 0.0, 1.0);
   } else {
-    vAlpha = clamp((0.36 + 0.58 * pow(pe.s4, 1.2) + pe.hot * 0.4 + power * 0.35) * glitter * fadeOut * fadeIn * uTrailFade, 0.0, 0.96);
+    vAlpha = clamp((0.52 + 0.46 * pow(pe.s4, 1.1) + pe.hot * 0.45 + power * 0.35) * glitter * fadeOut * fadeIn * uTrailFade * uEnergyScale, 0.0, 0.98);
   }
 
   float baseSz = (1.55 + 2.65 * pow(s6, 2.6) + pe.hot * 4.2 + pe.giant * 6.4) * (1.0 + power * 0.48);
-  gl_PointSize = clamp(baseSz * uPointScale, 1.25, 22.0);
+  gl_PointSize = clamp(baseSz * uPointScale, 1.15, 22.0);
   if (vAlpha < 0.008) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 
@@ -342,11 +363,18 @@ void main() {
   // 4-point diamond star diffraction flare for bright hot/giant sparks
   float flare = (exp(-abs(d.x) * 10.0 - abs(d.y) * 2.8) + exp(-abs(d.y) * 10.0 - abs(d.x) * 2.8))
     * vSpark * 0.85 * (1.0 - smoothstep(0.65, 1.0, max(abs(d.x), abs(d.y))));
-  float mask = clamp(halo * 0.66 + core * 0.68 + flare, 0.0, 1.0);
+  float mask = uDarkMode > 0.5
+    ? clamp(halo * 0.66 + core * 0.68 + flare, 0.0, 1.0)
+    : clamp(halo * 0.72 + core * 0.88 + flare * 1.18, 0.0, 1.0);
   if (mask < 0.01) discard;
-  vec3 c = uDarkMode > 0.5
-    ? (vCol * (0.85 + core * 0.9 + flare * 0.75))
-    : mix(vCol, vec3(1.0), clamp(core * 0.30 + flare * 0.42, 0.0, 0.75));
+  vec3 c;
+  if (uDarkMode > 0.5) {
+    c = vCol * (0.85 + core * 0.9 + flare * 0.75);
+  } else {
+    // Keep jewel-deep core & vivid amber-gold diamond flare (never wash out to invisible white on white BG!)
+    vec3 deepCore = vCol * (0.72 + 0.28 * (1.0 - core));
+    c = mix(deepCore, vec3(0.96, 0.46, 0.03), clamp(flare * 0.62, 0.0, 0.72));
+  }
   fragColor = vec4(c, vAlpha * mask);
 }`;
 
@@ -428,20 +456,22 @@ in vec2 vUv;
 uniform sampler2D uBloom1;
 uniform sampler2D uBloom2;
 uniform float uDarkMode;
+uniform float uBloomGain;
 out vec4 fragColor;
 void main() {
-  vec3 bloom = texture(uBloom1, vUv).rgb * 0.68 + texture(uBloom2, vUv).rgb * 0.88;
+  vec3 bloom = (texture(uBloom1, vUv).rgb * 0.68 + texture(uBloom2, vUv).rgb * 0.88) * uBloomGain;
   if (uDarkMode > 0.5) {
     // Blended via gl.blendFunc(ONE_MINUS_DST_COLOR, ONE) => exact: plate + (1 - plate) * (1 - exp(-bloom * 0.95))
     vec3 glow = 1.0 - exp(-bloom * 0.95);
     fragColor = vec4(glow, 1.0);
   } else {
-    // Crisp luminous chromatic bloom adapted for pure white / light canvas
+    // Rich translucent sapphire-violet-gold prism halo tuned for crisp visibility on pure white canvas
     float lum = max(bloom.r, max(bloom.g, bloom.b));
     if (lum < 0.002) discard;
-    float a = clamp(1.0 - exp(-lum * 0.78), 0.0, 0.58);
-    vec3 col = bloom / max(lum, 1e-4);
-    fragColor = vec4(col, a);
+    vec3 normCol = clamp(bloom / max(lum, 1e-4), 0.0, 1.0);
+    vec3 jewel = pow(normCol, vec3(1.42)) * 0.84;
+    float a = clamp(1.0 - exp(-lum * 1.18), 0.0, 0.66);
+    fragColor = vec4(jewel, a);
   }
 }`;
 
@@ -680,6 +710,21 @@ export function packBinaryMeta(metaObj, rawUint8) {
   return out.buffer;
 }
 
+export function computeScreenAdaptiveFxParams(screenRadiusPx, viewportMinPx, totalPts, totalRibbonVerts, dpr = 1) {
+  const refPx = Math.max(80, viewportMinPx * 0.30);
+  const ratio = Math.max(0.06, Math.min(1.35, screenRadiusPx / refPx));
+  // Golden-Ratio CDF prefix subsampling scales particle & ribbon density smoothly with screen size
+  const drawPts = Math.min(totalPts, Math.max(Math.min(totalPts, 900), Math.round(totalPts * Math.pow(ratio, 1.38))));
+  const trailPts = Math.min(drawPts, Math.max(Math.min(drawPts, 500), Math.round(16000 * Math.pow(ratio, 1.30))));
+  const bloomPts = Math.min(drawPts, Math.max(Math.min(drawPts, 800), Math.round(32000 * Math.pow(ratio, 1.25))));
+  const maxRibbons = Math.floor(totalRibbonVerts / 2);
+  const drawRibbons = Math.min(maxRibbons, Math.max(Math.min(maxRibbons, 160), Math.round(maxRibbons * Math.pow(ratio, 1.30))));
+  const drawRibbonVerts = drawRibbons * 2;
+  const pointScale = dpr * Math.max(0.32, Math.min(1.12, 0.34 + 0.66 * ratio));
+  const energyScale = Math.max(0.24, Math.min(1.0, 0.24 + 0.76 * ratio));
+  return { ratio, drawPts, trailPts, bloomPts, drawRibbonVerts, pointScale, energyScale };
+}
+
 export const SHADER_SOURCES = {
   mesh: [MESH_VS, MESH_FS],
   line: [LINE_VS, LINE_FS],
@@ -744,6 +789,8 @@ export class Viewer3D {
     this._isolateSaved = null; // Map<layerId, boolean> when isolated
 
     this.displayMode = 'matcap';
+    this.shadingMode = 'auto';  // 'auto' | 'smooth' | 'flat'
+    this.autoSmoothDeg = 42.0;
     this.bgMode = 'white'; // DEFAULT PURE WHITE!
     this.moldActive = false;
     this.moldWire = false;
@@ -978,18 +1025,19 @@ export class Viewer3D {
     this.gridProg = this._compile(GRID_VS, GRID_FS);
 
     this.uM = Object.fromEntries([
-      'uMVP','uModel','uWorldNrm','uViewNrm','uMatCap','uMoldTex','uMode','uPullDir',
+      'uMVP','uModel','uWorldNrm','uViewNrm','uMatCap','uMoldTex','uMode','uFlatShading','uPullDir',
       'uSinDraft','uHasShadow','uDarkBg','uRevealZ','uRevealT','uRevealDark',
       'uClipEnabled','uClipPlane','uSelected','uPartTint',
     ].map((n) => [n, gl.getUniformLocation(this.meshProg, n)]));
     this.uL = { uMVP: gl.getUniformLocation(this.lineProg, 'uMVP') };
-    this.uP = Object.fromEntries(['uMVP','uT','uRadius','uPointScale','uDarkMode','uTrailFade','uBloomBoost'].map((n) => [n, gl.getUniformLocation(this.ptProg, n)]));
+    this.uP = Object.fromEntries(['uMVP','uT','uRadius','uPointScale','uDarkMode','uTrailFade','uBloomBoost','uEnergyScale'].map((n) => [n, gl.getUniformLocation(this.ptProg, n)]));
     this.uR = Object.fromEntries(['uMVP','uT','uRadius','uDarkMode','uAlphaScale'].map((n) => [n, gl.getUniformLocation(this.ribbonProg, n)]));
     this.uBlur = { uTex: gl.getUniformLocation(this.blurProg, 'uTex'), uDir: gl.getUniformLocation(this.blurProg, 'uDir') };
     this.uComp = {
       uBloom1: gl.getUniformLocation(this.compProg, 'uBloom1'),
       uBloom2: gl.getUniformLocation(this.compProg, 'uBloom2'),
       uDarkMode: gl.getUniformLocation(this.compProg, 'uDarkMode'),
+      uBloomGain: gl.getUniformLocation(this.compProg, 'uBloomGain'),
     };
     this.uGrid = Object.fromEntries(['uMVP','uCenterXY','uRadius','uGridStep','uDarkBg','uEyePos'].map((n) => [n, gl.getUniformLocation(this.gridProg, n)]));
 
@@ -1167,6 +1215,34 @@ export class Viewer3D {
     this.dirty = true;
   }
 
+  async _syncAssetNormals(assetId, mode = this.shadingMode, angleDeg = this.autoSmoothDeg) {
+    const asset = this.assets.get(assetId);
+    if (!asset || !asset.nrmVbo) return;
+    if (mode === 'flat') return; // GPU dFdx/dFdy handles flat mode in 0.0ms!
+    const normDeg = Math.max(0, Math.min(180, Number.isFinite(Number(angleDeg)) ? Number(angleDeg) : 42));
+    if (asset.shadingMode === mode && (mode === 'smooth' || Math.abs((asset.autoSmoothDeg ?? 42) - normDeg) < 0.05)) return;
+    const buf = await invoke('recompute_viewer_normals', { assetId, mode, angleDeg: normDeg });
+    if (!this.assets.has(assetId)) return; // asset GC'd while awaiting
+    const nrms = new Float32Array(buf);
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, asset.nrmVbo);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, nrms);
+    asset.shadingMode = mode;
+    asset.autoSmoothDeg = normDeg;
+    this.dirty = true;
+  }
+
+  async setShadingMode(mode, angleDeg = this.autoSmoothDeg) {
+    const m = ['auto', 'smooth', 'flat'].includes(mode) ? mode : 'auto';
+    const deg = Math.max(0, Math.min(180, Number.isFinite(Number(angleDeg)) ? Number(angleDeg) : 42));
+    this.shadingMode = m;
+    this.autoSmoothDeg = deg;
+    this.dirty = true;
+    if (m !== 'flat' && this.assets.size > 0) {
+      await Promise.all([...this.assets.keys()].map((id) => this._syncAssetNormals(id, m, deg).catch(() => {})));
+    }
+  }
+
   setCompareSplit(enabled, x) {
     if (typeof enabled === 'boolean') this.compareSplit = enabled;
     if (typeof x === 'number' && Number.isFinite(x)) this.compareSplitX = Math.max(0.02, Math.min(0.98, x));
@@ -1328,6 +1404,7 @@ export class Viewer3D {
     if (!a) return;
     const gl = this.gl;
     if (a.vbo) gl.deleteBuffer(a.vbo);
+    if (a.nrmVbo) gl.deleteBuffer(a.nrmVbo);
     if (a.vao) gl.deleteVertexArray(a.vao);
     if (a.ptVbo) gl.deleteBuffer(a.ptVbo);
     if (a.ptVao) gl.deleteVertexArray(a.ptVao);
@@ -1342,17 +1419,27 @@ export class Viewer3D {
     const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(arrayBuf, 4, metaLen)));
     const dataOff = (4 + metaLen + 3) & ~3;
     const floats = new Float32Array(arrayBuf, dataOff);
+    const vCount = meta.triCount * 3;
+    const posArr = new Float32Array(vCount * 3);
+    const nrmArr = new Float32Array(vCount * 3);
+    for (let i = 0; i < vCount; i++) {
+      const s = i * 6, d = i * 3;
+      posArr[d] = floats[s]; posArr[d + 1] = floats[s + 1]; posArr[d + 2] = floats[s + 2];
+      nrmArr[d] = floats[s + 3]; nrmArr[d + 1] = floats[s + 4]; nrmArr[d + 2] = floats[s + 5];
+    }
 
     const gl = this.gl;
     if (this.assets.has(assetId)) {
       this._deleteAssetGpu(this.assets.get(assetId));
     }
-    const vao = gl.createVertexArray(), vbo = gl.createBuffer();
+    const vao = gl.createVertexArray(), vbo = gl.createBuffer(), nrmVbo = gl.createBuffer();
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-    gl.bufferData(gl.ARRAY_BUFFER, floats, gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
-    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+    gl.bufferData(gl.ARRAY_BUFFER, posArr, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, nrmVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, nrmArr, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 12, 0);
     gl.bindVertexArray(null);
 
     const fx = (skipParticles || !this.pointCloudEnabled)
@@ -1364,10 +1451,11 @@ export class Viewer3D {
       meta.bboxMax[2] - meta.bboxMin[2],
     ) * 0.5);
     this.assets.set(assetId, {
-      vao, vbo,
+      vao, vbo, nrmVbo,
       ptVao: fx.ptVao, ptVbo: fx.ptVbo, ptCount: fx.ptCount,
       ribbonVao: fx.ribbonVao, ribbonVbo: fx.ribbonVbo, ribbonVertCount: fx.ribbonVertCount,
-      radius, meta, vertexCount: meta.triCount * 3, moldTex: null, shadowReady: false,
+      radius, meta, vertexCount: vCount, moldTex: null, shadowReady: false,
+      shadingMode: 'auto', autoSmoothDeg: 42.0,
     });
     return meta;
   }
@@ -1398,6 +1486,9 @@ export class Viewer3D {
     } else {
       const resp = await invoke('load_viewer_mesh', { assetId, path, blenderPath: blenderPath || '' });
       meta = this._uploadPackedAsset(assetId, resp, { skipParticles });
+    }
+    if (this.shadingMode === 'smooth' || (this.shadingMode === 'auto' && Math.abs(this.autoSmoothDeg - 42) > 0.05)) {
+      await this._syncAssetNormals(assetId, this.shadingMode, this.autoSmoothDeg).catch(() => {});
     }
     return { assetId, meta };
   }
@@ -3304,36 +3395,58 @@ export class Viewer3D {
     gl.disable(gl.BLEND);
   }
 
+  _layerScreenRadiusPx(layer, asset) {
+    const ch = Math.max(1, this.canvas.height);
+    const worldRadius = Math.max(1e-4, asset.radius * Math.abs(layer.scale || 1));
+    const tanHalfFov = Math.tan(20 * Math.PI / 180);
+    if (this.cam.ortho) {
+      const halfH = Math.max(1e-4, this.cam.halfH ?? (this.cam.dist * tanHalfFov));
+      return (worldRadius / halfH) * (ch * 0.5);
+    }
+    const b = getCachedLayerXform(layer, asset.meta).bbox;
+    const ctr = [(b.min[0]+b.max[0])*0.5, (b.min[1]+b.max[1])*0.5, (b.min[2]+b.max[2])*0.5];
+    const camDist = Math.max(worldRadius * 0.25, v3len(v3sub(this._eyePos(), ctr)));
+    return (worldRadius / (camDist * tanHalfFov)) * (ch * 0.5);
+  }
+
   _drawParticlesAndRibbons(vp, activeReveals, darkForFx, dpr, bloomBoost = 0.0) {
     const gl = this.gl;
+    const vpMin = Math.max(1, Math.min(this.canvas.width, this.canvas.height));
+    let maxEnergy = 0.35;
 
-    // 1. Velocity-aligned 3D sweeping comet energy ribbons
+    // 1. Velocity-aligned 3D sweeping comet energy ribbons (screen-space adaptive density & alpha)
     gl.useProgram(this.ribbonProg);
     gl.uniform1f(this.uR.uDarkMode, darkForFx ? 1.0 : 0.0);
-    gl.uniform1f(this.uR.uAlphaScale, bloomBoost > 0.1 ? 0.92 : 0.68);
+    const baseRibbonAlpha = (bloomBoost > 0.1 ? 0.90 : 0.68) * (darkForFx ? 1.0 : 1.38);
     for (const rv of activeReveals) {
       const asset = this.assets.get(rv.layer.assetId);
       if (!asset?.ribbonVao || rv.t > 0.92) continue;
+      const fx = computeScreenAdaptiveFxParams(this._layerScreenRadiusPx(rv.layer, asset), vpMin, asset.ptCount, asset.ribbonVertCount, dpr);
+      if (fx.energyScale > maxEnergy) maxEnergy = fx.energyScale;
       const { mat4 } = getCachedLayerXform(rv.layer, asset.meta);
       const mvp = m4mul(vp, mat4);
       gl.uniformMatrix4fv(this.uR.uMVP, false, mvp);
       gl.uniform1f(this.uR.uT, rv.t);
       gl.uniform1f(this.uR.uRadius, asset.radius);
+      gl.uniform1f(this.uR.uAlphaScale, baseRibbonAlpha * fx.energyScale);
       gl.bindVertexArray(asset.ribbonVao);
-      gl.drawArrays(gl.LINES, 0, asset.ribbonVertCount);
+      gl.drawArrays(gl.LINES, 0, fx.drawRibbonVerts);
     }
 
-    // 2. High-density area-weighted stardust particles + 4-point diamond flares
+    // 2. High-density area-weighted stardust particles + 4-point diamond flares (adaptive size & density!)
     gl.useProgram(this.ptProg);
     gl.uniform1f(this.uP.uDarkMode, darkForFx ? 1.0 : 0.0);
     gl.uniform1f(this.uP.uBloomBoost, bloomBoost);
     for (const rv of activeReveals) {
       const asset = this.assets.get(rv.layer.assetId);
       if (!asset?.ptVao) continue;
+      const fx = computeScreenAdaptiveFxParams(this._layerScreenRadiusPx(rv.layer, asset), vpMin, asset.ptCount, asset.ribbonVertCount, dpr);
+      if (fx.energyScale > maxEnergy) maxEnergy = fx.energyScale;
       const { mat4 } = getCachedLayerXform(rv.layer, asset.meta);
       const mvp = m4mul(vp, mat4);
       gl.uniformMatrix4fv(this.uP.uMVP, false, mvp);
       gl.uniform1f(this.uP.uRadius, asset.radius);
+      gl.uniform1f(this.uP.uEnergyScale, fx.energyScale);
       gl.bindVertexArray(asset.ptVao);
 
       if (bloomBoost <= 0.01 && rv.t < 0.80) {
@@ -3341,23 +3454,21 @@ export class Viewer3D {
           { dt: -0.038, fade: 0.22, sc: 0.68 },
           { dt: -0.020, fade: 0.38, sc: 0.82 },
         ];
-        const trailCnt = Math.min(asset.ptCount, 16000);
         for (const tr of trails) {
           const tt = Math.max(0.0, rv.t + tr.dt);
           gl.uniform1f(this.uP.uT, tt);
-          gl.uniform1f(this.uP.uPointScale, dpr * tr.sc);
+          gl.uniform1f(this.uP.uPointScale, fx.pointScale * tr.sc);
           gl.uniform1f(this.uP.uTrailFade, tr.fade);
-          gl.drawArrays(gl.POINTS, 0, trailCnt);
+          gl.drawArrays(gl.POINTS, 0, fx.trailPts);
         }
       }
       gl.uniform1f(this.uP.uT, rv.t);
-      gl.uniform1f(this.uP.uPointScale, dpr * (bloomBoost > 0.1 ? 1.25 : 1.0));
+      gl.uniform1f(this.uP.uPointScale, fx.pointScale * (bloomBoost > 0.1 ? 1.22 : 1.0));
       gl.uniform1f(this.uP.uTrailFade, 1.0);
-      // Half-res bloom FBO needs only hero 32k golden-ratio prefix (3x faster GPU vertex/fill, identical glow!)
-      const drawCount = bloomBoost > 0.1 ? Math.min(asset.ptCount, 32000) : asset.ptCount;
-      gl.drawArrays(gl.POINTS, 0, drawCount);
+      gl.drawArrays(gl.POINTS, 0, bloomBoost > 0.1 ? fx.bloomPts : fx.drawPts);
     }
     gl.bindVertexArray(null);
+    return maxEnergy;
   }
 
   _renderParticleBloom(vp, activeReveals, darkForFx, dpr) {
@@ -3375,7 +3486,7 @@ export class Viewer3D {
     gl.depthMask(false);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
-    this._drawParticlesAndRibbons(vp, activeReveals, darkForFx, dpr * 0.65, 1.0);
+    const bloomGain = this._drawParticlesAndRibbons(vp, activeReveals, darkForFx, dpr * 0.65, 1.0);
 
     // 2. Separable Gaussian Blur — Level 1 (Half-Res) & Level 2 (Quarter-Res)
     gl.disable(gl.BLEND);
@@ -3417,6 +3528,7 @@ export class Viewer3D {
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, bloom.l1a.tex); gl.uniform1i(this.uComp.uBloom1, 0);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, bloom.l2a.tex); gl.uniform1i(this.uComp.uBloom2, 1);
     gl.uniform1f(this.uComp.uDarkMode, darkForFx ? 1.0 : 0.0);
+    gl.uniform1f(this.uComp.uBloomGain, bloomGain);
     gl.enable(gl.BLEND);
     if (darkForFx) {
       gl.blendFunc(gl.ONE_MINUS_DST_COLOR, gl.ONE); // Screen blend: plate + (1 - plate) * (1 - exp(-bloom * 0.95))
@@ -3489,6 +3601,7 @@ export class Viewer3D {
       gl.useProgram(this.meshProg);
       gl.uniformMatrix3fv(this.uM.uViewNrm, false, viewNrm);
       gl.uniform1i(this.uM.uMode, modeInt);
+      gl.uniform1i(this.uM.uFlatShading, this.shadingMode === 'flat' ? 1 : 0);
       gl.uniform3fv(this.uM.uPullDir, v3norm(this.pullDir));
       gl.uniform1f(this.uM.uSinDraft, Math.sin(this.draftDeg * Math.PI / 180));
       gl.uniform1f(this.uM.uDarkBg, darkForFx ? 1.0 : 0.0);
@@ -3862,7 +3975,7 @@ export class Viewer3D {
         gl.uniformMatrix4fv(this.uM.uModel, false, new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]));
         gl.uniformMatrix3fv(this.uM.uWorldNrm, false, new Float32Array([1,0,0, 0,1,0, 0,0,1]));
         gl.uniformMatrix3fv(this.uM.uViewNrm, false, viewNrm);
-        gl.uniform1i(this.uM.uMode, 0); gl.uniform3fv(this.uM.uPullDir, [0, 1, 0]);
+        gl.uniform1i(this.uM.uMode, 0); gl.uniform1i(this.uM.uFlatShading, 0); gl.uniform3fv(this.uM.uPullDir, [0, 1, 0]);
         gl.uniform1f(this.uM.uSinDraft, 0.02); gl.uniform1i(this.uM.uHasShadow, 0);
         gl.uniform1f(this.uM.uDarkBg, 0.0); gl.uniform1f(this.uM.uRevealT, -1.0); gl.uniform1f(this.uM.uRevealDark, 0.0);
         gl.uniform2f(this.uM.uRevealZ, meta.bboxMin[2], Math.max(1e-4, meta.bboxMax[2] - meta.bboxMin[2]));

@@ -290,4 +290,50 @@ test('prop_frameless_drag_and_startup_isolation_invariants', () => {
   assert.ok(!mainJs.includes('cursor: grab'), 'Pixelated WebView2 grab cursor must not be used');
 });
 
+// ---------------------------------------------------------------------------
+// 7. Bug Regression (v5.3.3 Small-Model Particle Overexposure + White-BG Visibility + Shading UI)
+// ---------------------------------------------------------------------------
+test('prop_screen_adaptive_particle_energy_and_white_bg_contrast', () => {
+  const viewerSrc = fs.readFileSync(path.join(ROOT, 'src/viewer.js'), 'utf8');
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+
+  // Extract and run real computeScreenAdaptiveFxParams
+  const start = viewerSrc.indexOf('export function computeScreenAdaptiveFxParams');
+  const end = viewerSrc.indexOf('export const SHADER_SOURCES');
+  assert.ok(start > 0 && end > start, 'computeScreenAdaptiveFxParams not found in viewer.js');
+  const fn = new Function(
+    viewerSrc.slice(start, end).replace('export function ', 'function ') +
+    '\nreturn computeScreenAdaptiveFxParams;',
+  )();
+
+  // Monotonicity & energy conservation across 200 zoom levels (from tiny 10px to huge 900px)
+  let prevPts = 0, prevSize = 0, prevEnergy = 0;
+  for (let px = 10; px <= 600; px += 5) {
+    const res = fn(px, 900, 90000, 24000, 1.5);
+    assert.ok(res.drawPts >= 900 && res.drawPts <= 90000, `drawPts out of bounds: ${res.drawPts}`);
+    assert.equal(res.drawRibbonVerts % 2, 0, `drawRibbonVerts must be even for gl.LINES: ${res.drawRibbonVerts}`);
+    assert.ok(res.drawPts >= prevPts, `drawPts must be monotonically non-decreasing with zoom: ${res.drawPts} < ${prevPts}`);
+    assert.ok(res.pointScale >= prevSize - 1e-9, `pointScale must grow monotonically with zoom`);
+    assert.ok(res.energyScale >= prevEnergy - 1e-9, `energyScale must grow monotonically with zoom`);
+    prevPts = res.drawPts;
+    prevSize = res.pointScale;
+    prevEnergy = res.energyScale;
+  }
+
+  // Tiny model on screen (35px radius in 900px viewport) MUST drastically reduce draw count & energy vs zoomed-in (320px)!
+  const tiny = fn(35, 900, 90000, 24000, 1.0);
+  const large = fn(320, 900, 90000, 24000, 1.0);
+  assert.ok(tiny.drawPts < large.drawPts * 0.20, `Small model should draw <20% particles to prevent clumping: ${tiny.drawPts} vs ${large.drawPts}`);
+  assert.ok(tiny.pointScale < large.pointScale * 0.55, `Small model point size should shrink cleanly: ${tiny.pointScale} vs ${large.pointScale}`);
+  assert.ok(tiny.energyScale < large.energyScale * 0.45, `Small model energy scale should attenuate to prevent overexposure: ${tiny.energyScale} vs ${large.energyScale}`);
+
+  // White background contrast invariant: PARTICLE_FS MUST NOT mix light-mode cores toward invisible white vec3(1.0)!
+  const ptFs = viewerSrc.match(/const PARTICLE_FS = `([\s\S]*?)`;/)?.[1] || '';
+  assert.ok(!ptFs.includes('mix(vCol, vec3(1.0)'), 'PARTICLE_FS light mode must not fade spark cores to invisible white!');
+
+  // Shading UI invariant: smooth, flat, auto buttons + angle input exist in #v-pop-disp
+  assert.ok(html.includes('data-shade="smooth"') && html.includes('data-shade="flat"') && html.includes('data-shade="auto"'), 'Missing shading mode buttons in index.html');
+  assert.ok(html.includes('id="v-shade-deg"'), 'Missing auto-smooth angle input #v-shade-deg in index.html');
+});
+
 console.log(`\nALL ${passed} FRONTEND PROPERTY TESTS PASSED!`);

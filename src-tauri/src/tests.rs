@@ -258,6 +258,8 @@ fn prop_settings_sanitization_bounds() {
             auto_fade_toolbar: i % 5 != 0,
             show_floor_grid: i % 3 == 1,
             random_part_color: i % 7 == 0,
+            shading_mode: ["auto", "smooth", "flat", "bogus"][i % 4].into(),
+            auto_smooth_deg: if i % 9 == 0 { f64::NAN } else { rng.f64(-90.0, 360.0) },
             lan_worker_enabled: i % 2 == 0,
             lan_worker_pin: rng.ascii_str(6),
             github_repo: rng.ascii_str(12),
@@ -1629,5 +1631,81 @@ fn prop_settings_sanitization_idempotence_and_version_sync() {
     let (dw, dh, dec) = png_fast::decode_png_rgba(&p).expect("decode multi-threaded PNG");
     assert_eq!((dw, dh), (w, h));
     assert_eq!(dec, rgba);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// ===== v5.3.3 Property Tests: Shading Normals & Bulletproof Explorer Path Resolution =====
+
+#[test]
+fn prop_shading_normals_flat_smooth_and_auto_angle_thresholds() {
+    // Two adjacent triangles sharing edge (0,0,0)-(1,0,0) with a 60° dihedral angle:
+    // Tri 0 lies in XY plane (normal = (0,0,1))
+    // Tri 1 tilts 60° toward +Z (normal = (0, -sin(60°), cos(60°)))
+    let ang = 60.0_f32.to_radians();
+    let pos = vec![
+        [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, 1.0, 0.0],
+        [1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.5, -ang.cos(), -ang.sin()],
+    ];
+    let n_flat = viewer_engine::ViewerMesh::compute_normals_for_mode(&pos, "flat", 42.0);
+    let n_smooth = viewer_engine::ViewerMesh::compute_normals_for_mode(&pos, "smooth", 42.0);
+    let n_auto_30 = viewer_engine::ViewerMesh::compute_normals_for_mode(&pos, "auto", 30.0);
+    let n_auto_80 = viewer_engine::ViewerMesh::compute_normals_for_mode(&pos, "auto", 80.0);
+
+    // Flat: shared vertex (0,0,0) at index 0 & 4 keeps distinct face normals!
+    let dot_flat = n_flat[0][0]*n_flat[4][0] + n_flat[0][1]*n_flat[4][1] + n_flat[0][2]*n_flat[4][2];
+    assert!((dot_flat - 0.5).abs() < 1e-3, "flat normals should differ by 60° (cos=0.5), got {dot_flat}");
+
+    // Smooth: shared vertex at index 0 & 4 MUST have identical averaged normal!
+    let dot_smooth = n_smooth[0][0]*n_smooth[4][0] + n_smooth[0][1]*n_smooth[4][1] + n_smooth[0][2]*n_smooth[4][2];
+    assert!(dot_smooth > 0.9999, "smooth normals must match at shared vertex, got dot={dot_smooth}");
+
+    // Auto 30° (< half-angle 30° crease => wait: dihedral 60° -> angle to average is 30°!):
+    // At 20° threshold (< 30°), edge stays sharp; at 80° threshold (> 30°), edge smooths!
+    let n_auto_20 = viewer_engine::ViewerMesh::compute_normals_for_mode(&pos, "auto", 20.0);
+    let dot_20 = n_auto_20[0][0]*n_auto_20[4][0] + n_auto_20[0][1]*n_auto_20[4][1] + n_auto_20[0][2]*n_auto_20[4][2];
+    let dot_80 = n_auto_80[0][0]*n_auto_80[4][0] + n_auto_80[0][1]*n_auto_80[4][1] + n_auto_80[0][2]*n_auto_80[4][2];
+    assert!((dot_20 - 0.5).abs() < 1e-3, "auto 20° must split 60° crease, got dot={dot_20}");
+    assert!(dot_80 > 0.9999, "auto 80° must smooth 60° crease, got dot={dot_80}");
+    assert_eq!(n_auto_30.len(), pos.len());
+
+    // recompute_normals returns exact 12 bytes/vert matching vertex count
+    let mut mesh = viewer_engine::ViewerMesh::from_raw_positions(pos.clone(), "STL".into(), "t".into(), 0).unwrap();
+    let bytes = mesh.recompute_normals("smooth", 42.0);
+    assert_eq!(bytes.len(), pos.len() * 12);
+}
+
+#[test]
+fn prop_explorer_locate_spaces_commas_unc_and_deleted_parent_fallback() {
+    let dir = temp_test_dir("explorer_locate");
+    let sub = dir.join("My Folder, V2 中文");
+    fs::create_dir_all(&sub).unwrap();
+    let f = sub.join("model, part 1 (final).stl");
+    fs::write(&f, b"dummy").unwrap();
+
+    // 1. Existing file with spaces, commas, parentheses & Chinese -> select_file=true, fallback=false, no \\?\ prefix!
+    let (resolved, is_file, fb) = resolve_explorer_target(&f).expect("resolve file with spaces & commas");
+    assert!(is_file && !fb);
+    assert!(!resolved.to_string_lossy().starts_with(r"\\?\"));
+    assert_eq!(resolved.file_name(), f.file_name());
+
+    // 2. Forward-slash and \\?\ prefixed input normalized cleanly
+    let fwd = PathBuf::from(f.to_string_lossy().replace('\\', "/"));
+    let (r2, is_f2, fb2) = resolve_explorer_target(&fwd).expect("resolve forward-slash path");
+    assert!(is_f2 && !fb2 && r2 == resolved);
+
+    // 3. Deleted file falls back to existing parent directory with fallback_parent=true!
+    let missing = sub.join("deleted_output_lite.stl");
+    let (r3, is_f3, fb3) = resolve_explorer_target(&missing).expect("fallback to parent dir");
+    assert!(!is_f3 && fb3);
+    assert_eq!(r3, canonical_clean_path(&sub));
+
+    // 4. Settings shading_mode & auto_smooth_deg sanitization
+    let s = AppSettings { shading_mode: "bogus".into(), auto_smooth_deg: f64::NAN, ..AppSettings::default() }.sanitized();
+    assert_eq!(s.shading_mode, "auto");
+    assert_eq!(s.auto_smooth_deg, 42.0);
+    let s2 = AppSettings { shading_mode: "flat".into(), auto_smooth_deg: 250.0, ..AppSettings::default() }.sanitized();
+    assert_eq!(s2.shading_mode, "flat");
+    assert_eq!(s2.auto_smooth_deg, 180.0);
+
     let _ = fs::remove_dir_all(&dir);
 }

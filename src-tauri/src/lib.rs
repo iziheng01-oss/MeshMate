@@ -111,6 +111,8 @@ pub struct AppSettings {
     pub auto_fade_toolbar: bool,
     pub show_floor_grid: bool,
     pub random_part_color: bool,
+    pub shading_mode: String,
+    pub auto_smooth_deg: f64,
     pub lan_worker_enabled: bool, pub lan_worker_pin: String,
     pub github_repo: String,
     pub hotkeys: HashMap<String, String>,
@@ -133,6 +135,8 @@ impl Default for AppSettings {
             auto_fade_toolbar: true,
             show_floor_grid: false,
             random_part_color: false,
+            shading_mode: "auto".into(),
+            auto_smooth_deg: 42.0,
             lan_worker_enabled: false, lan_worker_pin: "".into(),
             github_repo: updater::DEFAULT_GITHUB_REPO.into(),
             hotkeys: default_hotkeys(),
@@ -161,6 +165,10 @@ impl AppSettings {
         if !["fast", "standard", "cinematic"].contains(&self.point_cloud_speed.as_str()) {
             self.point_cloud_speed = "standard".into();
         }
+        if !["auto", "smooth", "flat"].contains(&self.shading_mode.as_str()) {
+            self.shading_mode = "auto".into();
+        }
+        self.auto_smooth_deg = if self.auto_smooth_deg.is_finite() { self.auto_smooth_deg.clamp(0.0, 180.0) } else { 42.0 };
         self.github_repo = self.github_repo.trim().to_string();
         let defs = default_hotkeys();
         for (k, v) in defs { self.hotkeys.entry(k).or_insert(v); }
@@ -547,17 +555,105 @@ fn open_in_blender(blender_path: String, target_path: String, target_paths: Opti
     open_in_blender_internal(&cli, &target_path, target_paths)
 }
 
-#[tauri::command]
-fn open_in_explorer(path: String) -> Result<(), String> {
-    let p = PathBuf::from(path.trim());
-    if !p.exists() { return Err("路径不存在".into()); }
+/// Normalize a target path for File Explorer location:
+/// - Strips `\\?\` extended prefix and normalizes `/` -> `\` on Windows.
+/// - Returns `(clean_target, select_as_file, fell_back_to_parent)`.
+/// - If the target file was moved/deleted, walks up to the nearest existing ancestor directory!
+pub fn resolve_explorer_target(raw: &Path) -> Result<(PathBuf, bool, bool), String> {
+    let raw_s = raw.to_string_lossy();
+    let trimmed = raw_s.trim().trim_matches('"');
+    if trimmed.is_empty() { return Err("路径为空".into()); }
     #[cfg(target_os = "windows")]
-    {
-        let mut c = Command::new("explorer.exe");
-        if p.is_file() { c.arg(format!("/select,{}", p.to_string_lossy())); } else { c.arg(&p); }
-        c.spawn().map_err(|e| format!("无法打开资源管理器: {e}"))?;
+    let normalized = {
+        let s = trimmed.replace('/', "\\");
+        let s = s.strip_prefix(r"\\?\UNC\").map(|r| format!(r"\\{r}"))
+            .or_else(|| s.strip_prefix(r"\\?\").map(str::to_string))
+            .unwrap_or(s);
+        PathBuf::from(s)
+    };
+    #[cfg(not(target_os = "windows"))]
+    let normalized = PathBuf::from(trimmed);
+
+    if normalized.is_file() {
+        return Ok((canonical_clean_path(&normalized), true, false));
     }
+    if normalized.is_dir() {
+        return Ok((canonical_clean_path(&normalized), false, false));
+    }
+    let mut cur = normalized.parent();
+    while let Some(dir) = cur {
+        if dir.is_dir() {
+            return Ok((canonical_clean_path(dir), false, true));
+        }
+        cur = dir.parent();
+    }
+    Err("目标文件及所在目录均不存在".into())
+}
+
+#[cfg(target_os = "windows")]
+fn open_in_explorer_win32(target: &Path, select_file: bool) -> Result<(), String> {
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt;
+
+    const COINIT_APARTMENTTHREADED: u32 = 0x2;
+    const COINIT_DISABLE_OLE1DDE: u32 = 0x4;
+    const S_OK: i32 = 0;
+    const S_FALSE: i32 = 1;
+    const SW_SHOWNORMAL: i32 = 1;
+
+    #[link(name = "ole32")]
+    extern "system" {
+        fn CoInitializeEx(reserved: *mut c_void, coinit: u32) -> i32;
+        fn CoUninitialize();
+    }
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ILCreateFromPathW(path: *const u16) -> *mut c_void;
+        fn SHOpenFolderAndSelectItems(pidl_folder: *const c_void, cidl: u32, apidl: *const *const c_void, flags: u32) -> i32;
+        fn ILFree(pidl: *mut c_void);
+        fn ShellExecuteW(hwnd: isize, op: *const u16, file: *const u16, params: *const u16, dir: *const u16, show: i32) -> isize;
+    }
+
+    let wide: Vec<u16> = target.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    if !select_file {
+        let op: Vec<u16> = "open\0".encode_utf16().collect();
+        let rc = unsafe { ShellExecuteW(0, op.as_ptr(), wide.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+        if rc > 32 { return Ok(()); }
+    } else {
+        struct ComGuard(bool);
+        impl Drop for ComGuard { fn drop(&mut self) { if self.0 { unsafe { CoUninitialize(); } } } }
+        let hr_init = unsafe { CoInitializeEx(std::ptr::null_mut(), COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+        let _com = ComGuard(hr_init == S_OK || hr_init == S_FALSE);
+        let pidl = unsafe { ILCreateFromPathW(wide.as_ptr()) };
+        if !pidl.is_null() {
+            let hr = unsafe { SHOpenFolderAndSelectItems(pidl, 0, std::ptr::null(), 0) };
+            unsafe { ILFree(pidl); }
+            if hr >= 0 { return Ok(()); }
+        }
+    }
+
+    // Bulletproof fallback using raw_arg so quotes wrap ONLY the path (NEVER before /select,!)
+    let mut c = Command::new("explorer.exe");
+    let s = target.to_string_lossy();
+    if select_file {
+        c.raw_arg(format!("/select,\"{s}\""));
+    } else {
+        c.raw_arg(format!("\"{s}\""));
+    }
+    c.spawn().map_err(|e| format!("无法打开资源管理器: {e}"))?;
     Ok(())
+}
+
+#[tauri::command]
+fn open_in_explorer(path: String) -> Result<serde_json::Value, String> {
+    let (target, select_file, fallback_parent) = resolve_explorer_target(Path::new(path.trim()))?;
+    #[cfg(target_os = "windows")]
+    open_in_explorer_win32(&target, select_file)?;
+    Ok(serde_json::json!({
+        "opened": target.to_string_lossy(),
+        "selectedFile": select_file,
+        "fallbackParent": fallback_parent,
+    }))
 }
 
 #[tauri::command]
@@ -1084,6 +1180,14 @@ fn remove_viewer_asset(state: State<AppState>, asset_id: String) -> Result<(), S
 }
 
 #[tauri::command]
+fn recompute_viewer_normals(state: State<AppState>, asset_id: String, mode: String, angle_deg: f32) -> Result<Response, String> {
+    let mut guard = state.viewer_assets.lock().map_err(|_| "锁异常")?;
+    let mesh = guard.get_mut(&asset_id).ok_or("找不到对应的 3D 网格资产")?;
+    let bytes = mesh.recompute_normals(&mode, angle_deg);
+    Ok(Response::new(bytes))
+}
+
+#[tauri::command]
 fn read_file_binary(path: String) -> Result<Response, String> {
     let bytes = fs::read(path.trim()).map_err(|e| format!("无法读取文件: {e}"))?;
     Ok(Response::new(bytes))
@@ -1527,7 +1631,7 @@ pub fn run() {
             inspect_paths, run_batch_decimate, cancel_batch, open_in_blender, open_in_explorer,
             open_file_default, inspect_blend_files, start_blend_render, cancel_blend_render,
             get_lan_status, set_lan_worker_config, list_lan_peers, scan_lan_peers, add_manual_lan_peer,
-            load_viewer_mesh, remove_viewer_asset, read_file_binary, register_viewer_raw_mesh,
+            load_viewer_mesh, remove_viewer_asset, recompute_viewer_normals, read_file_binary, register_viewer_raw_mesh,
             export_viewer_mesh_to_temp_stl, pick_scene_point, run_viewer_moldcheck,
             save_scene_models, save_single_png, copy_rgba_to_clipboard, native_start_drag,
             begin_ten_view_export, push_ten_view_tile,
